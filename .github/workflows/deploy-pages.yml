@@ -48,30 +48,7 @@ jobs:
         run: npm run build
       - run: npx playwright install --with-deps chromium
       - name: Smoke-test production sub-path, cache, offline navigation, and CSP
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import { writeFileSync } from 'node:fs';
-          import { resolve } from 'node:path';
-          import { pathToFileURL } from 'node:url';
-          const configUrl = pathToFileURL(resolve('playwright.config.ts')).href;
-          writeFileSync(`${process.env.RUNNER_TEMP}/playwright.pages.config.ts`, `
-            import base from ${JSON.stringify(configUrl)};
-            export default {
-              ...base,
-              testDir: ${JSON.stringify(resolve('tests/e2e'))},
-              outputDir: ${JSON.stringify(resolve(process.env.RUNNER_TEMP, 'playwright-pages-results'))},
-              use: { ...base.use, baseURL: process.env.PWA_BASE_URL },
-              webServer: undefined,
-            };
-          `);
-          NODE
-          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/pages-preview.log" 2>&1 &
-          preview_pid=$!
-          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 "$PWA_BASE_URL" > /dev/null
-          kill -0 "$preview_pid"
-          npx playwright test tests/e2e/pwa-desktop.spec.ts --config="$RUNNER_TEMP/playwright.pages.config.ts" --workers=1
+        run: npx playwright test tests/e2e/pwa-desktop.spec.ts --workers=1
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
