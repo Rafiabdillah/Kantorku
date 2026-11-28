@@ -66,7 +66,7 @@ test.describe('KantorKu P2: Feature Completeness & Integrity Suite', () => {
 
     // Large formula dialog with live preview
     await page.locator('button[aria-label="Perbesar editor rumus"]').click();
-    const dialog = page.locator('div[role="dialog"][aria-label="Editor rumus"]');
+    const dialog = page.getByRole('dialog', { name: 'Editor Rumus' });
     await expect(dialog).toBeVisible();
     const formulaTextarea = dialog.locator('textarea[data-formula-modal="true"]');
     await expect(formulaTextarea).toBeVisible();
@@ -110,7 +110,7 @@ test.describe('KantorKu P2: Feature Completeness & Integrity Suite', () => {
 
     // Formula dialog stays usable inside the expanded editor on a small screen
     await page.locator('button[aria-label="Perbesar editor rumus"]').click();
-    const dialog = page.locator('div[role="dialog"][aria-label="Editor rumus"]');
+    const dialog = page.getByRole('dialog', { name: 'Editor Rumus' });
     await expect(dialog).toBeVisible();
     const box = await dialog.boundingBox();
     expect(box?.width ?? 0).toBeLessThanOrEqual(390);
@@ -128,7 +128,7 @@ test.describe('KantorKu P2: Feature Completeness & Integrity Suite', () => {
     page.on('pageerror', (err) => errors.push(`[PageError]: ${err.message}`));
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/?autostart=1&case=case-01-sayur');
+    await page.goto('/?autostart=1&case=case-t1-01-warung');
     await page.waitForLoadState('domcontentloaded');
 
     await page.locator('button[aria-label="Perbesar editor"]').click();

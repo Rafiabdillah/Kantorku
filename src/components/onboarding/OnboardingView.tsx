@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useGameStore } from '../../store/useGameStore';
+import { getPlacementTier, useGameStore } from '../../store/useGameStore';
 import { CharacterAvatar } from '../character/CharacterAvatar';
 import { BrandLogoIcon } from '../brand/BrandLogo';
 import { PLACEMENT_QUESTIONS } from '../../content/placementQuestions';
-import { TierLevel, TIERS, CharacterId } from '../../types';
+import { InitialTierLevel, TIERS, CharacterId } from '../../types';
 import { sound } from '../../services/sound';
 import confetti from 'canvas-confetti';
 import { Briefcase, ArrowRight, CheckCircle2, Sparkles, Award, User, Check } from 'lucide-react';
@@ -23,7 +23,7 @@ export const OnboardingView: React.FC = () => {
     coding: { correct: 0, total: 0 },
     word: { correct: 0, total: 0 },
   });
-  const [determinedTier, setDeterminedTier] = useState<TierLevel>(1);
+  const [determinedTier, setDeterminedTier] = useState<InitialTierLevel>(1);
 
   const [questions, setQuestions] = useState(PLACEMENT_QUESTIONS);
   const currentQ = questions[currentQIndex];
@@ -77,24 +77,17 @@ export const OnboardingView: React.FC = () => {
     if (currentQIndex + 1 < PLACEMENT_QUESTIONS.length) {
       setCurrentQIndex(currentQIndex + 1);
     } else {
-      // Calculate placement tier based on score
+      // Tes penempatan hanya menentukan Magang/Staf Junior; tier senior harus diraih lewat XP.
       const totalCorrect = Object.values(updatedScores).reduce((acc, s) => acc + s.correct, 0);
-      const scoreRatio = totalCorrect / PLACEMENT_QUESTIONS.length;
-
-      let tier: TierLevel = 1;
-      if (scoreRatio >= 0.8) tier = 4; // Senior Staf
-      else if (scoreRatio >= 0.5) tier = 3; // Staf
-      else if (scoreRatio >= 0.3) tier = 2; // Staf Junior
-
-      setDeterminedTier(tier);
+      setDeterminedTier(getPlacementTier(totalCorrect, PLACEMENT_QUESTIONS.length));
       setStep('result');
       confetti({ particleCount: 80, spread: 60 });
     }
   };
 
-  const handleFinishOnboarding = (chosenTier: TierLevel) => {
+  const handleFinishOnboarding = () => {
     sound.playSuccess();
-    completeOnboarding(name.trim() || 'Karyawan Baru', avatar, chosenTier, goal === 'all' ? undefined : goal);
+    completeOnboarding(name.trim() || 'Karyawan Baru', avatar, determinedTier, goal === 'all' ? undefined : goal);
   };
 
   const totalCorrect = Object.values(moduleScores).reduce((acc, s) => acc + s.correct, 0);
@@ -311,33 +304,22 @@ export const OnboardingView: React.FC = () => {
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed text-left space-y-1.5">
               <div className="font-bold text-slate-900">Alasan Penempatan:</div>
               <p>
-                {determinedTier >= 4
-                  ? 'Kamu menguasai rumus relasional, logika kondisi, serta sintaks kode modular dengan tingkat akurasi tinggi. Kamu siap langsung memegang proyek skala Senior Staf!'
-                  : determinedTier >= 3
-                  ? 'Kamu memahami dasar spreadsheet dan logika percabangan dengan baik. Posisi Staf cocok untuk mengasah keterampilan lanjutanmu.'
-                  : determinedTier >= 2
-                  ? 'Kamu menguasai dasar input dan struktur data. Posisi Staf Junior akan mempercepat transisimu menuju pemahaman rumus profesional.'
+                {determinedTier === 2
+                  ? 'Kamu sudah memahami dasar input, struktur data, dan logika percabangan. Posisi Staf Junior akan mempercepat transisimu menuju pemahaman rumus profesional.'
                   : 'Kamu direkomendasikan memulai dari Magang agar dapat belajar bertahap dari fondasi paling dasar tanpa tekanan.'}
               </p>
               <p className="text-[11px] text-slate-500 pt-1">
-                {TIERS[determinedTier].description}. Kamu bisa langsung mulai di tier ini atau tetap memilih mulai dari Magang untuk memperkuat pondasi dari nol.
+                {TIERS[determinedTier].description}. Penempatan awal dibatasi hingga Staf Junior; Staf dan tier lanjutan diperoleh melalui XP serta progres karier.
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+            <div className="pt-2">
               <button
                 type="button"
-                onClick={() => handleFinishOnboarding(determinedTier)}
-                className="flex-1 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-md transition cursor-pointer"
+                onClick={handleFinishOnboarding}
+                className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs shadow-md transition cursor-pointer"
               >
                 Mulai Sebagai {TIERS[determinedTier].title}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleFinishOnboarding(1)}
-                className="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition cursor-pointer"
-              >
-                Pilih Mulai Dari Magang
               </button>
             </div>
           </div>

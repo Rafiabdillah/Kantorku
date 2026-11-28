@@ -5,7 +5,7 @@
  */
 
 import React, { useEffect, useRef, Suspense, lazy } from 'react';
-import { useGameStore, AppView } from './store/useGameStore';
+import { isAppView, useGameStore } from './store/useGameStore';
 import { HeaderNav } from './components/layout/HeaderNav';
 import { shouldShowMobileTabBar } from './components/layout/MobileTabBar';
 import { OnboardingView } from './components/onboarding/OnboardingView';
@@ -105,46 +105,45 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [profile.hasCompletedOnboarding, checkStreak, syncTierFromXp]);
 
-  // Query parameter support: apply the deep link once so it cannot hijack in-app navigation.
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (hasAppliedUrlRoute.current) return;
+    if (typeof window === 'undefined' || hasAppliedUrlRoute.current) return;
+    if (!profile.hasCompletedOnboarding && new URLSearchParams(window.location.search).get('autostart') !== '1') return;
     const params = new URLSearchParams(window.location.search);
-    const autostart = params.get('autostart');
-    const targetView = params.get('view') as AppView | null;
+    const autostart = params.get('autostart') === '1';
+    const requestedView = params.get('view');
+    const targetView = isAppView(requestedView) ? requestedView : null;
     const targetLevel = params.get('level');
     const targetCase = params.get('case');
+    const routeOptions = { history: 'replace' as const, silent: true };
 
-    if (autostart === '1') {
-      if (!profile.hasCompletedOnboarding) {
-        completeOnboarding('Budi Pratama', 'player', 1);
-      }
-      if (targetCase) {
-        startCaseFile(targetCase, { force: true });
-        hasAppliedUrlRoute.current = true;
-      } else if (targetLevel) {
-        startMission(targetLevel, { force: true });
-        hasAppliedUrlRoute.current = true;
-      } else if (targetView) {
-        if (targetView === 'mission' && !activeLevelId) {
-          startMission('excel-t1-01');
-        } else {
-          setView(targetView);
-        }
-        hasAppliedUrlRoute.current = true;
+    if (autostart && !profile.hasCompletedOnboarding) {
+      completeOnboarding('Budi Pratama', 'player', 1);
+    }
+    if (targetCase) {
+      if (!startCaseFile(targetCase, routeOptions)) {
+        setView('office', routeOptions);
       }
     } else if (targetLevel) {
-      startMission(targetLevel);
-      hasAppliedUrlRoute.current = true;
-    } else if (targetView && profile.hasCompletedOnboarding) {
-      if (targetView === 'mission' && !activeLevelId) {
-        startMission('excel-t1-01');
-      } else {
-        setView(targetView);
+      if (!startMission(targetLevel, routeOptions)) {
+        setView('office', routeOptions);
       }
-      hasAppliedUrlRoute.current = true;
+    } else if (targetView === 'mission' && !activeLevelId) {
+      if (!startMission('excel-t1-01', routeOptions)) setView('office', routeOptions);
+    } else if (targetView && targetView !== 'onboarding') {
+      setView(targetView, routeOptions);
+    } else {
+      setView(currentView, routeOptions);
     }
-  }, [profile.hasCompletedOnboarding, setView, completeOnboarding, startMission, startCaseFile, activeLevelId]);
+    hasAppliedUrlRoute.current = true;
+  }, [
+    profile.hasCompletedOnboarding,
+    currentView,
+    activeLevelId,
+    setView,
+    completeOnboarding,
+    startMission,
+    startCaseFile,
+  ]);
 
   // Show onboarding if not yet completed and not autostarted
   const isAutostart =

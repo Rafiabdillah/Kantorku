@@ -1,10 +1,52 @@
 import { SheetGrid, CellData } from '../types';
 
+export const MAX_SHEET_COLUMNS = 26;
+export const MAX_SHEET_ROWS = 200;
+export const MAX_SHEET_CELLS = MAX_SHEET_COLUMNS * MAX_SHEET_ROWS;
+
 export interface EvaluationResult {
   value: any;
   error?: string;
   friendlyError?: string;
   precedents: string[];
+}
+
+/** Canonical address accepted as a key in an imported/editor sheet (A1 through Z200). */
+export function isValidCellAddress(address: string): boolean {
+  return typeof address === 'string'
+    && /^[A-Z][1-9]\d{0,2}$/.test(address)
+    && parseCellAddress(address) !== null;
+}
+
+/**
+ * Lex function calls without mistaking quoted text (or quoted fragments of a longer
+ * function name) for executable formula syntax. Excel's doubled quotes and the
+ * backslash escapes accepted by this engine are both ignored.
+ */
+export function extractFormulaFunctions(formula: string): Set<string> {
+  const names = new Set<string>();
+  let inQuote = false;
+
+  for (let index = 0; index < formula.length; index += 1) {
+    const char = formula[index];
+    if (char === '"' && formula[index - 1] !== '\\') {
+      if (inQuote && formula[index + 1] === '"') {
+        index += 1;
+      } else {
+        inQuote = !inQuote;
+      }
+      continue;
+    }
+    if (inQuote || !/[A-Za-z_]/.test(char)) continue;
+
+    const start = index;
+    while (index + 1 < formula.length && /[A-Za-z0-9_.]/.test(formula[index + 1])) index += 1;
+    let next = index + 1;
+    while (/\s/.test(formula[next] ?? '')) next += 1;
+    if (formula[next] === '(') names.add(formula.slice(start, index + 1).toUpperCase());
+  }
+
+  return names;
 }
 
 // Convert "A1" to { col: 0, row: 0 }
@@ -19,6 +61,7 @@ export function parseCellAddress(addr: string): { col: number; row: number; colN
   for (let i = 0; i < colLetters.length; i++) {
     colIdx = colIdx * 26 + (colLetters.charCodeAt(i) - 64);
   }
+  if (colIdx < 1 || colIdx > MAX_SHEET_COLUMNS || rowNum < 0 || rowNum >= MAX_SHEET_ROWS) return null;
   return { col: colIdx - 1, row: rowNum, colName: colLetters };
 }
 
@@ -48,6 +91,7 @@ export function expandRange(rangeStr: string): string[] {
   const maxCol = Math.max(start.col, end.col);
   const minRow = Math.min(start.row, end.row);
   const maxRow = Math.max(start.row, end.row);
+  if ((maxCol - minCol + 1) * (maxRow - minRow + 1) > MAX_SHEET_CELLS) return [];
 
   const addresses: string[] = [];
   for (let r = minRow; r <= maxRow; r++) {
@@ -122,6 +166,9 @@ export function splitArguments(argString: string): string[] {
 
 export class ExcelFormulaEngine {
   private grid: SheetGrid;
+  // Display-only memoization. Grading never enters this scope, so event-time evaluation
+  // continues to use the original uncached getCellValue/evaluateFormula behavior.
+  private displayCache: Map<string, any> | null = null;
 
   constructor(grid: SheetGrid) {
     this.grid = grid;
@@ -129,6 +176,22 @@ export class ExcelFormulaEngine {
 
   public updateGrid(grid: SheetGrid) {
     this.grid = grid;
+    this.displayCache = null;
+  }
+
+  /**
+   * Share dependency results across cells during one editor preview render.
+   * A fresh cache is used each time; a surrounding/nested display scope is restored
+   * afterwards. This API must not be used by grading or submission validation.
+   */
+  public withDisplayCache<T>(calculate: () => T): T {
+    const previousCache = this.displayCache;
+    this.displayCache = new Map();
+    try {
+      return calculate();
+    } finally {
+      this.displayCache = previousCache;
+    }
   }
 
   // Get raw or computed value of a cell
@@ -148,10 +211,17 @@ export class ExcelFormulaEngine {
     if (visited.has(cleanAddr)) {
       return '#CIRCULAR!';
     }
+    if (this.displayCache?.has(cleanAddr)) {
+      return this.displayCache.get(cleanAddr);
+    }
     const newVisited = new Set(visited);
     newVisited.add(cleanAddr);
 
     const res = this.evaluateFormula(raw.substring(1), newVisited);
+    // Do not poison another root's result with a circularity found only on this path.
+    if (this.displayCache && res.value !== '#CIRCULAR!') {
+      this.displayCache.set(cleanAddr, res.value);
+    }
     return res.value;
   }
 
@@ -243,20 +313,20 @@ export class ExcelFormulaEngine {
       return Number(left) * Number(right);
     }
 
-    // Pangkat (^), rata kiri seperti Excel
-    const powMatch = this.findTopLevelOperator(clean, ['^']);
-    if (powMatch) {
-      const left = Number(this.evalExpression(powMatch.left, visited, precedents));
-      const right = Number(this.evalExpression(powMatch.right, visited, precedents));
-      return Math.pow(left, right);
-    }
-
-    // Tanda minus/plus di depan, mis. =-B1
+    // Tanda minus/plus di depan memiliki prioritas lebih rendah dari pangkat, seperti Excel.
     if (clean.startsWith('-')) {
       return -Number(this.evalExpression(clean.slice(1), visited, precedents));
     }
     if (clean.startsWith('+')) {
       return this.evalExpression(clean.slice(1), visited, precedents);
+    }
+
+    // Pangkat (^) rata kiri: 2^3^2 = 2^(3^2).
+    const powMatch = this.findTopLevelOperator(clean, ['^'], false);
+    if (powMatch) {
+      const left = Number(this.evalExpression(powMatch.left, visited, precedents));
+      const right = Number(this.evalExpression(powMatch.right, visited, precedents));
+      return Math.pow(left, right);
     }
 
     // Persen di belakang angka, mis. =B1*10%
@@ -313,28 +383,41 @@ export class ExcelFormulaEngine {
     throw new Error('#NAME?');
   }
 
-  private findTopLevelOperator(expr: string, ops: string[]): { left: string; right: string; op: string } | null {
+  private findTopLevelOperator(
+    expr: string,
+    ops: string[],
+    fromRight: boolean = true,
+  ): { left: string; right: string; op: string } | null {
     let depth = 0;
     let inQuote = false;
+    const step = fromRight ? -1 : 1;
+    const start = fromRight ? expr.length - 1 : 0;
+    const end = fromRight ? -1 : expr.length;
 
-    // Scan from right to left for left-associative operators
-    for (let i = expr.length - 1; i >= 0; i--) {
+    for (let i = start; i !== end; i += step) {
       const char = expr[i];
       if (char === '"' && expr[i - 1] !== '\\') inQuote = !inQuote;
       if (inQuote) continue;
 
-      if (char === ')' || char === ']') depth++;
-      else if (char === '(' || char === '[') depth--;
-      else if (depth === 0) {
-        for (const op of ops) {
-          if (expr.substring(i - op.length + 1, i + 1) === op) {
-            const left = expr.substring(0, i - op.length + 1).trim();
-            const right = expr.substring(i + 1).trim();
-            if (left.length > 0 && right.length > 0) {
-              return { left, right, op };
-            }
-          }
+      if (fromRight) {
+        if (char === ')' || char === ']') depth++;
+        else if (char === '(' || char === '[') depth--;
+      } else {
+        if (char === '(' || char === '[') depth++;
+        else if (char === ')' || char === ']') depth--;
+      }
+
+      if (depth !== 0) continue;
+      for (const op of ops) {
+        const opStart = fromRight ? i - op.length + 1 : i;
+        if (expr.substring(opStart, opStart + op.length) !== op) continue;
+        if (op === '+' || op === '-') {
+          const previous = expr.slice(0, opStart).trimEnd().slice(-1);
+          if (!previous || /[+\-*/^&=<>/(;,]/.test(previous)) continue;
         }
+        const left = expr.substring(0, opStart).trim();
+        const right = expr.substring(opStart + op.length).trim();
+        if (left.length > 0 && right.length > 0) return { left, right, op };
       }
     }
     return null;
@@ -648,20 +731,35 @@ export class ExcelFormulaEngine {
     }
   }
 
-  // Mutation testing to ensure solution is dynamic and not hardcoded static number
+  public static valuesMatch(actual: unknown, expected: unknown): boolean {
+    if (typeof actual === 'number' && typeof expected === 'number') {
+      return Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) < 0.005;
+    }
+    return String(actual ?? '').trim().toLowerCase() === String(expected ?? '').trim().toLowerCase();
+  }
+
+  // Mutation testing proves the target reacts to changed inputs; an expected value also proves the reaction is correct.
   public static testDynamicMutation(
     initialGrid: SheetGrid,
     targetCell: string,
-    inputsToMutate: { cell: string; delta: number }[]
-  ): { isDynamic: boolean; originalVal: any; mutatedVal: any } {
+    inputsToMutate: { cell: string; delta: number }[],
+    expectedMutatedValue?: unknown,
+  ): {
+    isDynamic: boolean;
+    originalVal: any;
+    mutatedVal: any;
+    expectedMutatedValue?: unknown;
+    matchesExpected: boolean | null;
+  } {
     const engine1 = new ExcelFormulaEngine(initialGrid);
     const orig = engine1.getCellValue(targetCell);
 
     const mutatedGrid: SheetGrid = JSON.parse(JSON.stringify(initialGrid));
     for (const item of inputsToMutate) {
-      if (mutatedGrid[item.cell]) {
-        const cur = Number(mutatedGrid[item.cell].raw || 0);
-        mutatedGrid[item.cell].raw = String(cur + item.delta);
+      const cell = mutatedGrid[item.cell];
+      if (cell) {
+        const cur = Number(cell.raw || 0);
+        cell.raw = String(cur + item.delta);
       }
     }
 
@@ -669,9 +767,11 @@ export class ExcelFormulaEngine {
     const mutated = engine2.getCellValue(targetCell);
 
     return {
-      isDynamic: orig !== mutated,
+      isDynamic: !ExcelFormulaEngine.valuesMatch(orig, mutated),
       originalVal: orig,
       mutatedVal: mutated,
+      expectedMutatedValue,
+      matchesExpected: expectedMutatedValue === undefined ? null : ExcelFormulaEngine.valuesMatch(mutated, expectedMutatedValue),
     };
   }
 }

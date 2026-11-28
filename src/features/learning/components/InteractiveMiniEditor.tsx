@@ -5,11 +5,29 @@
  * Supports Excel mini-grid, Web HTML/CSS preview, and JavaScript sandbox.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ExcelFormulaEngine, formatCellValue } from '../../../engine/formula';
 import { runCodeWithTests } from '../../../engine/codeSandbox';
 import { Play, RotateCcw, CheckCircle2, HelpCircle, StepForward } from 'lucide-react';
 import { WalkthroughStep } from '../types';
+
+const LESSON_PREVIEW_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+const WORD_PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+
+export function buildLessonPreviewDocument(body: string, title: string, kind: 'web' | 'word', css = ''): string {
+  const csp = kind === 'web' ? LESSON_PREVIEW_CSP : WORD_PREVIEW_CSP;
+  return `<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="${csp}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${title}</title>
+    <style>* { box-sizing: border-box; } body { margin: 0; padding: 12px; font-family: system-ui, sans-serif; } ${css}</style>
+  </head>
+  <body>${body}</body>
+</html>`;
+}
 
 interface InteractiveMiniEditorProps {
   editorType: 'excel' | 'word' | 'coding' | 'web';
@@ -37,6 +55,8 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
     return {};
   });
   const [activeCell, setActiveCell] = useState<string>('B2');
+  const [miniDisplayValues, setMiniDisplayValues] = useState<Record<string, string>>({});
+  const formulaEngine = useMemo(() => new ExcelFormulaEngine(grid as any), [grid]);
 
   // --- WEB STATE ---
   const [htmlContent, setHtmlContent] = useState<string>(initialData.html || '');
@@ -62,6 +82,27 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
       }
     }
   }, [walkthroughIndex, walkthrough]);
+
+  // Compute lesson cell results after commit, sharing dependencies across the mini-grid.
+  // The instant check in handleExcelCellChange remains the learning validation event.
+  useEffect(() => {
+    if (editorType !== 'excel') return;
+    const values: Record<string, string> = {};
+    formulaEngine.withDisplayCache(() => {
+      for (const row of ['1', '2', '3', '4', '5', '6']) {
+        for (const col of ['A', 'B', 'C']) {
+          const address = `${col}${row}`;
+          const item = grid[address];
+          const raw = item?.raw || '';
+          const result = raw.startsWith('=')
+            ? formulaEngine.evaluateFormula(raw.substring(1))
+            : { value: raw };
+          values[address] = formatCellValue(result.value, item?.format as any);
+        }
+      }
+    });
+    setMiniDisplayValues(values);
+  }, [editorType, formulaEngine, grid]);
 
   // Handle Coach Mark Stepper
   const handleNextWalkthrough = () => {
@@ -113,19 +154,6 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
     setIsSuccess(false);
     setEvaluationFeedback(null);
     setWalkthroughIndex(-1);
-  };
-
-  // Evaluate Excel Grid
-  const evaluateCell = (address: string): string => {
-    const item = grid[address];
-    if (!item) return '';
-    const raw = item.raw || '';
-    if (raw.startsWith('=')) {
-      const engine = new ExcelFormulaEngine(grid as any);
-      const res = engine.evaluateFormula(raw.substring(1));
-      return formatCellValue(res.value, item.format as any);
-    }
-    return formatCellValue(raw, item.format as any);
   };
 
   const handleExcelCellChange = (address: string, val: string) => {
@@ -238,7 +266,7 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
                   {['A', 'B', 'C'].map((col) => {
                     const addr = `${col}${row}`;
                     const isSelected = activeCell === addr;
-                    const val = evaluateCell(addr);
+                    const val = miniDisplayValues[addr] ?? '';
                     const isTargetWalkthrough = activeWalkthroughStep?.targetCell === addr;
 
                     return (
@@ -314,10 +342,12 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-[11px] text-slate-500 font-mono uppercase">Pratinjau Browser:</span>
-            <div className="flex-1 bg-white text-slate-900 p-3 rounded-xl min-h-[140px] overflow-auto border border-slate-700 text-xs">
-              <style>{cssContent}</style>
-              <div dangerouslySetInnerHTML={{ __html: htmlContent }} />
-            </div>
+            <iframe
+              title="Pratinjau browser pelajaran Web"
+              sandbox="allow-scripts"
+              srcDoc={buildLessonPreviewDocument(htmlContent, 'Pratinjau Web Pelajaran', 'web', cssContent)}
+              className="flex-1 w-full min-h-[140px] bg-white text-slate-900 rounded-xl border border-slate-700 text-xs"
+            />
           </div>
         </div>
       )}
@@ -332,9 +362,12 @@ export const InteractiveMiniEditor: React.FC<InteractiveMiniEditorProps> = ({
             className="w-full bg-slate-950 p-2.5 rounded-xl border border-slate-800 font-mono text-xs text-slate-200 resize-none"
             placeholder="Ketik tag HTML format Word..."
           />
-          <div className="bg-white text-slate-900 p-4 rounded-xl border border-slate-700 min-h-[100px] text-xs">
-            <div dangerouslySetInnerHTML={{ __html: wordContent }} />
-          </div>
+          <iframe
+            title="Pratinjau dokumen pelajaran Word"
+            sandbox=""
+            srcDoc={buildLessonPreviewDocument(wordContent, 'Pratinjau Word Pelajaran', 'word')}
+            className="w-full min-h-[100px] bg-white text-slate-900 rounded-xl border border-slate-700 text-xs"
+          />
         </div>
       )}
 

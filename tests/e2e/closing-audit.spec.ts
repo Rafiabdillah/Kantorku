@@ -131,6 +131,10 @@ test('closing audit: one passing exercise updates skill and role readiness in ev
       stored.state.profile.domainMastery = stored.state.profile.domainMastery ?? {};
       stored.state.profile.domainMastery[domainId] = 100;
     }
+    stored.state.progressByProfileId[stored.state.activeProfileId] = {
+      ...stored.state.progressByProfileId[stored.state.activeProfileId],
+      profile: stored.state.profile,
+    };
     localStorage.setItem('kantorku_game_storage_v1', JSON.stringify(stored));
   }, domainIds);
 

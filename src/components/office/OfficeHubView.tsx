@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useGameStore, AppView } from '../../store/useGameStore';
 import { CHARACTERS } from '../../data/characters';
 import { CharacterAvatar } from '../character/CharacterAvatar';
 import { TIERS } from '../../types';
 import { sound } from '../../services/sound';
+import { ModalDialog } from '../common/ModalDialog';
 import { LEVELS } from '../../content/levels';
 import { CASE_FILES } from '../../content/caseFiles';
 import { ALL_LESSONS } from '../../content/lessons';
@@ -31,16 +32,6 @@ export const OfficeHubView: React.FC = () => {
   const { profile, setView, startMission } = useGameStore();
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showInboxModal, setShowInboxModal] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (!showInboxModal) return;
-    document.getElementById('close-inbox-modal')?.focus();
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setShowInboxModal(false);
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [showInboxModal]);
 
   const tierInfo = TIERS[profile.currentTier] || TIERS[1];
 
@@ -409,13 +400,11 @@ export const OfficeHubView: React.FC = () => {
 
       {/* Inbox Dialog Modal */}
       {showInboxModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 safe-top safe-bottom safe-horizontal">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="inbox-dialog-title"
-            className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-slate-200 flex flex-col gap-4 animate-in fade-in zoom-in-95"
-          >
+        <ModalDialog
+          labelledBy="inbox-dialog-title"
+          onDismiss={() => setShowInboxModal(false)}
+          panelClassName="max-w-lg max-h-[90vh]! rounded-2xl! sm:rounded-3xl! p-4! sm:p-6! gap-4! overflow-y-auto!"
+        >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2 text-slate-900 font-bold">
                 <Mail className="w-5 h-5 text-emerald-700" />
@@ -469,8 +458,7 @@ export const OfficeHubView: React.FC = () => {
             >
               Tutup Kotak Masuk
             </button>
-          </div>
-        </div>
+        </ModalDialog>
       )}
     </div>
   );

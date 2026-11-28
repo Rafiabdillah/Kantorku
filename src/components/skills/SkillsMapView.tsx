@@ -5,7 +5,7 @@
  * Compliant with PATCH v9 & v9.1 Wave S0.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useGameStore } from '../../store/useGameStore';
 import { DOMAIN_CATALOG, DomainId, Skill } from '../../types/skills';
 import { ALL_MANIFESTS, getSkillsByDomain, getAvailableSkillIds } from '../../content/skills';
@@ -101,6 +101,7 @@ import { EmailEditor } from '../engines/EmailEditor';
 import { SimulationEngine } from '../engines/SimulationEngine';
 import { AdvancedQuizEngine } from '../engines/AdvancedQuizEngine';
 import { sound } from '../../services/sound';
+import { ModalDialog } from '../common/ModalDialog';
 import {
   Compass,
   Search,
@@ -120,7 +121,7 @@ import {
 } from 'lucide-react';
 
 export const SkillsMapView: React.FC = () => {
-  const { profile, setTargetRoleId, updateSkillMastery, updateDomainMastery, openLessonView, setView } =
+  const { profile, setTargetRoleId, updateSkillMastery, updateDomainMastery, recordSkillReview, openLessonView, setView } =
     useGameStore();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -128,19 +129,6 @@ export const SkillsMapView: React.FC = () => {
   const [activeModalDomain, setActiveModalDomain] = useState<DomainId | null>(null);
   const [activePracticeLevel, setActivePracticeLevel] = useState<PracticeLevel | null>(null);
   const [practiceSuccessMessage, setPracticeSuccessMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!activeModalDomain) return;
-    document.getElementById('close-domain-modal')?.focus();
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setActiveModalDomain(null);
-        setActivePracticeLevel(null);
-      }
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [activeModalDomain]);
 
   const availableSkillIds = getAvailableSkillIds();
   const currentRoleId = profile.targetRoleId || 'admin-perkantoran';
@@ -184,19 +172,25 @@ export const SkillsMapView: React.FC = () => {
     setPracticeSuccessMessage(null);
   };
 
+  const handleCloseDomainModal = () => {
+    setActiveModalDomain(null);
+    setActivePracticeLevel(null);
+  };
+
   const handlePracticeLevelComplete = (lvl: PracticeLevel, score: number) => {
     // F2: Ambang batas kelulusan per data level atau tier (Tier 1-2: 70%, Tier 3+: 80%)
     const passThreshold = (lvl as any).passThreshold || (lvl.tier <= 2 ? 70 : 80);
-    const passed = score >= passThreshold;
+    const safeScore = Math.max(0, Math.min(100, Math.round(Number.isFinite(score) ? score : 0)));
+    const passed = safeScore >= passThreshold;
+    const targetSkillId = (lvl as any).skillId as string | undefined;
+    if (targetSkillId) {
+      updateSkillMastery(targetSkillId, safeScore);
+      recordSkillReview(targetSkillId, lvl.id, safeScore);
+    }
 
     if (passed) {
       sound.playSuccess();
-      setPracticeSuccessMessage(`Selamat! Latihan "${lvl.title}" berhasil diselesaikan dengan skor ${score}%.`);
-      // Update skill mastery langsung dari metadata level.skillId
-      const targetSkillId = (lvl as any).skillId;
-      if (targetSkillId) {
-        updateSkillMastery(targetSkillId, score);
-      }
+      setPracticeSuccessMessage(`Selamat! Latihan "${lvl.title}" berhasil diselesaikan dengan skor ${safeScore}%.`);
     } else {
       sound.playError();
       setPracticeSuccessMessage(`Belum lulus, coba lagi (skor ${score}%)`);
@@ -546,16 +540,12 @@ export const SkillsMapView: React.FC = () => {
 
       {/* Domain Drilldown Modal */}
       {activeModalDomain && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="presentation"
+        <ModalDialog
+          labelledBy="domain-dialog-title"
+          describedBy="domain-dialog-description"
+          onDismiss={handleCloseDomainModal}
+          panelClassName="fixed inset-x-0 bottom-0 sm:static sm:inset-auto max-w-4xl max-h-[92vh]! sm:max-h-[90vh]! rounded-t-3xl! rounded-b-none! sm:rounded-3xl! p-4! sm:p-6! gap-6! overflow-y-auto!"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="domain-dialog-title"
-            className="bg-white rounded-t-3xl sm:rounded-3xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] overflow-y-auto border border-slate-200 shadow-2xl p-4 sm:p-6 flex flex-col gap-6 animate-in fade-in zoom-in-95"
-          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
@@ -578,17 +568,14 @@ export const SkillsMapView: React.FC = () => {
                   <h2 id="domain-dialog-title" className="text-xl font-bold text-slate-900">
                     {DOMAIN_CATALOG[activeModalDomain].name}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">{DOMAIN_CATALOG[activeModalDomain].description}</p>
+                  <p id="domain-dialog-description" className="text-xs text-slate-500 mt-0.5">{DOMAIN_CATALOG[activeModalDomain].description}</p>
                 </div>
               </div>
               <button
                 type="button"
                 id="close-domain-modal"
                 aria-label="Tutup Modal"
-                onClick={() => {
-                  setActiveModalDomain(null);
-                  setActivePracticeLevel(null);
-                }}
+                onClick={handleCloseDomainModal}
                 className="p-2 rounded-xl text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -912,7 +899,7 @@ export const SkillsMapView: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setView('career-map');
-                          setActiveModalDomain(null);
+                          handleCloseDomainModal();
                         }}
                         className="px-4 py-2.5 rounded-2xl bg-emerald-700 text-white font-bold text-xs"
                       >
@@ -922,7 +909,7 @@ export const SkillsMapView: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setView('case-file');
-                          setActiveModalDomain(null);
+                          handleCloseDomainModal();
                         }}
                         className="px-4 py-2.5 rounded-2xl bg-slate-900 text-white font-bold text-xs"
                       >
@@ -947,8 +934,7 @@ export const SkillsMapView: React.FC = () => {
                 )}
               </>
             )}
-          </div>
-        </div>
+        </ModalDialog>
       )}
     </div>
   );

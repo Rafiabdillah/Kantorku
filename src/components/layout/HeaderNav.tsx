@@ -31,6 +31,7 @@ import {
   Swords,
 } from 'lucide-react';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { ModalDialog } from '../common/ModalDialog';
 import { MobileTabBar } from './MobileTabBar';
 
 export const HeaderNav: React.FC = () => {
@@ -38,20 +39,6 @@ export const HeaderNav: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [desktopMenuOpen, setDesktopMenuOpen] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(sound.getMuted());
-
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileMenuOpen(false);
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!desktopMenuOpen) return;
@@ -323,13 +310,13 @@ export const HeaderNav: React.FC = () => {
        * header dan seluruh menu terpotong di mobile.
        */}
       {mobileMenuOpen && (
-        <div
-          id="mobile-navigation"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigasi utama"
-          className="lg:hidden fixed inset-0 z-50 bg-slate-900/95 backdrop-blur-md flex flex-col animate-in fade-in zoom-in-95 safe-top safe-horizontal safe-bottom"
+        <ModalDialog
+          labelledBy="mobile-navigation-title"
+          onDismiss={() => setMobileMenuOpen(false)}
+          panelClassName="fixed inset-0 lg:hidden h-dvh max-h-dvh! max-w-none! rounded-none! border-0! bg-slate-900! p-0! gap-0! shadow-none! overflow-hidden!"
         >
+          <div id="mobile-navigation" className="flex h-full min-h-0 flex-col safe-top safe-horizontal safe-bottom">
+            <h2 id="mobile-navigation-title" className="sr-only">Navigasi utama</h2>
           {/* Header bar of drawer */}
           <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 bg-slate-900/80">
             <div className="flex items-center gap-2.5">
@@ -445,7 +432,8 @@ export const HeaderNav: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalDialog>
       )}
 
       <MobileTabBar onOpenMenu={() => setMobileMenuOpen(true)} menuOpen={mobileMenuOpen} />

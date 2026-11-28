@@ -144,7 +144,49 @@ export const D14_CASES: CaseFile[] = [
         ],
       },
     ],
-    initialData: {},
+    initialData: {
+      html: `<div class="report"><header class="report-header"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%230b5d55' d='M32 4 56 14v16c0 15-10 25-24 30C18 55 8 45 8 30V14z'/%3E%3Cpath d='m22 32 7 7 15-17' stroke='white' stroke-width='4' fill='none'/%3E%3C/svg%3E" alt="Ikon perisai keamanan digital"><h1>Pusat Tanggap Insiden Phishing</h1><p>Panduan internal Toko Maju Sejahtera untuk memeriksa email mencurigakan, mengamankan akun, dan melaporkan insiden.</p></header><main><p class="audit-summary">Audit awal menemukan email tagihan dengan ekstensi ganda dan upaya login berulang. Gunakan halaman ini sebagai rujukan tindakan sebelum menghubungi tim keamanan.</p>`,
+      css: `:root { --ink: #18332f; --paper: #f5faf8; }
+body { margin: 0; color: var(--ink); background: var(--paper); font-family: Arial, sans-serif; }
+.report { max-width: 1100px; margin: 0 auto; padding: 24px; }
+.report-header { border-bottom: 3px solid #0b5d55; }
+.report-header img { width: 56px; height: 56px; }
+.audit-summary { font-size: 18px; line-height: 1.6; }`,
+    },
+    webRequirements: {
+      requiredTags: ['header', 'nav', 'main', 'section', 'article', 'aside', 'footer'],
+      requiredClasses: ['red-flags', 'incident-steps', 'ai-policy', 'contact-card'],
+      minMediaQueries: 2,
+      responsiveCheck: true,
+      requireSemantic: true,
+      requireImgAlt: true,
+      requireFlexbox: true,
+      requireGrid: true,
+    },
+    checkSolution: {
+      html: `<nav class="report-nav" aria-label="Navigasi panduan keamanan"><a href="#red-flags">Red flags</a><a href="#incident-steps">Tanggap darurat</a><a href="#ai-policy">Kebijakan AI</a><a href="#contact-card">Kontak eskalasi</a></nav><div class="dashboard-grid"><section id="red-flags" class="card red-flags"><h2>Tiga Red Flags Email Phishing</h2><p>Periksa header lengkap, bukan hanya nama tampilan pengirim. Tanda berikut cukup untuk menahan pesan dan meminta verifikasi melalui saluran resmi.</p><ul class="flag-list"><li><strong>Domain tidak sesuai:</strong> alamat berakhiran .xyz menyamar sebagai vendor ekspedisi, sedangkan domain resmi tercatat dalam daftar kontrak.</li><li><strong>Lampiran berbahaya:</strong> nama berkas menunjukkan ekstensi ganda .pdf.exe dan bukan dokumen PDF yang dijanjikan.</li><li><strong>Urgensi palsu:</strong> pesan mengancam pemblokiran dalam 15 menit agar penerima terburu-buru mengklik tautan.</li></ul></section><article id="incident-steps" class="card incident-steps"><h2>Empat Langkah Tanggap Darurat</h2><p>Jika seseorang mengklik tautan atau membuka lampiran, jangan menunggu gejala muncul. Lakukan langkah berikut secara berurutan dan catat waktunya.</p><ol class="step-list"><li><strong>Isolasi perangkat:</strong> putuskan Wi-Fi dan kabel jaringan tanpa mematikan komputer agar bukti memori tetap tersedia.</li><li><strong>Amankan akun:</strong> dari perangkat bersih, ganti kata sandi utama dan aktifkan autentikasi dua faktor berbasis aplikasi.</li><li><strong>Pencabutan sesi:</strong> keluar dari seluruh sesi, hapus aturan penerusan yang tidak dikenal, dan minta pemeriksaan kotak masuk.</li><li><strong>Pelaporan insiden:</strong> hubungi nomor TI internal, simpan email sebagai bukti, dan jangan meneruskan lampiran kepada rekan lain.</li></ol></article><section id="ai-policy" class="card ai-policy"><h2>Batasan Data pada Alat Bantu AI</h2><p>Kebijakan perlindungan data pribadi melarang memasukkan NIK, nomor rekening, kata sandi, data pelanggan, atau isi kontrak kerahasiaan ke prompt AI. Gunakan data simulasi yang sudah disamarkan untuk contoh dan latihan.</p><aside class="ai-warning"><h3>Ingat Dua Saluran Verifikasi</h3><p>Permintaan perubahan rekening atau reset akun harus dikonfirmasi melalui telepon internal. Jangan menggunakan nomor yang tercantum pada email yang sedang diragukan.</p></aside></section><section id="contact-card" class="card contact-card"><h2>Kontak Eskalasi Internal</h2><p>Laporkan insiden kepada Helpdesk TI di ekstensi 118 atau pengawas keamanan di ekstensi 119. Untuk kegawatan di luar jam kerja, gunakan ponsel darurat yang tersedia pada daftar kontrak vendor.</p><p class="contact-links"><a href="mailto:security@majusejahtera.co.id">Kirim email ke tim keamanan</a></p></section></div></main></div><footer class="report-footer"><p>Dokumen internal revisi 18 Mei 2026. Jangan bagikan tautan ini di luar organisasi dan laporkan setiap upaya phishing lanjutan, termasuk vishing maupun smishing.</p></footer>`,
+      css: `.report-nav { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0; }
+.report-nav a { color: #075f55; font-weight: 700; text-decoration: none; border-bottom: 2px solid #79c7b8; padding: 6px 2px; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.card { background: #ffffff; border: 1px solid #c9ded8; border-radius: 12px; padding: 22px; box-shadow: 0 6px 18px rgba(24, 51, 47, 0.08); }
+.card h2 { margin-top: 0; color: #074f47; font-size: 23px; }
+.card h3 { margin-bottom: 6px; color: #074f47; }
+.card p, .card li { line-height: 1.65; }
+.flag-list li, .step-list li { margin-bottom: 12px; }
+.ai-warning { margin-top: 18px; padding: 14px; border-left: 5px solid #c77723; background: #fff7e9; }
+.contact-links a { display: inline-block; padding: 10px 14px; color: #ffffff; background: #075f55; border-radius: 6px; text-decoration: none; }
+.report-footer { margin-top: 28px; padding: 18px; color: #e8f5f1; background: #18332f; border-radius: 10px; line-height: 1.6; }
+.report-nav a:focus-visible, .contact-links a:focus-visible { outline: 3px solid #e0a243; outline-offset: 3px; }
+@media (max-width: 760px) {
+  .report { padding: 16px; }
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .report-nav { flex-direction: column; }
+}
+@media (min-width: 1200px) {
+  .report { padding: 36px; }
+  .dashboard-grid { gap: 28px; }
+}`,
+    },
     reputationReward: 15,
     xpReward: 250,
     coinsReward: 100,

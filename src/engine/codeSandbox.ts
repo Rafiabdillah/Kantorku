@@ -2,8 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * KantorKu - Secure Code Sandbox Engine
- * Executes JavaScript in an isolated Worker (Web Worker in browser, worker_threads in Node)
- * Enforces 3s execution timeout, DOM / localStorage isolation, and console caps.
+ * Executes JavaScript in an isolated Worker (Web Worker in browser, vm context in Node)
+ * Enforces 3s execution timeout, DOM / network / storage isolation, and console caps.
  */
 
 export interface TestCase {
@@ -35,8 +35,153 @@ const VALID_IDENTIFIER_REGEX = /^[A-Za-z_$][\w$]*$/;
 const EXECUTION_TIMEOUT_MS = 3000;
 const TIMEOUT_FRIENDLY_ERROR = 'Kodemu berjalan terlalu lama, cek apakah ada loop yang tidak berhenti';
 
+// These references never share a realm with submitted code.
+const trustedStringify = JSON.stringify;
+const trustedArrayIsArray = Array.isArray;
+const trustedHasOwn = Object.prototype.hasOwnProperty;
+
+type CodeExecutionResultData = Omit<CodeExecutionResult, 'executionTimeMs'>;
+
+type WorkerTestOutput = {
+  actual?: unknown;
+  error?: string;
+};
+
+type WorkerResultData = {
+  output: string[];
+  testOutputs: WorkerTestOutput[];
+  error?: string;
+};
+
+function createExecutionToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function errorMessage(error: unknown): string {
+  try {
+    if ((typeof error === 'object' && error !== null) || typeof error === 'function') {
+      const message = (error as { message?: unknown }).message;
+      if (typeof message === 'string') return message;
+    }
+  } catch {}
+  try {
+    return String(error);
+  } catch {
+    return 'Unknown error';
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !trustedArrayIsArray(value);
+}
+
+/**
+ * Workers return raw outputs, never verdicts. Only this parent-realm parser accepts
+ * a token-bearing message, and only runCodeWithTests computes passed/success.
+ */
+function parseWorkerResult(
+  value: unknown,
+  executionToken: string,
+  expectedTestCount: number,
+): WorkerResultData | null {
+  try {
+    if (!isRecord(value) || value.executionToken !== executionToken) return null;
+    if (!trustedArrayIsArray(value.output) || !trustedArrayIsArray(value.testOutputs)) return null;
+    if (value.error !== undefined && typeof value.error !== 'string') return null;
+    if (
+      value.testOutputs.length !== expectedTestCount
+      && !(value.error && value.testOutputs.length === 0)
+    ) return null;
+
+    const output: string[] = [];
+    for (const line of value.output) {
+      if (typeof line !== 'string') return null;
+      output.push(line);
+    }
+
+    const testOutputs: WorkerTestOutput[] = [];
+    for (const item of value.testOutputs) {
+      if (!isRecord(item) || !trustedHasOwn.call(item, 'actual')) return null;
+      if (item.error !== undefined && typeof item.error !== 'string') return null;
+      testOutputs.push({
+        actual: item.actual,
+        ...(item.error !== undefined ? { error: item.error } : {}),
+      });
+    }
+
+    return {
+      output,
+      testOutputs,
+      ...(value.error !== undefined ? { error: value.error } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function gradeWorkerResult(
+  workerResult: WorkerResultData,
+  testCases: TestCase[],
+): CodeExecutionResultData {
+  const testResults: TestResult[] = [];
+  let allPassed = testCases.length > 0;
+
+  for (let i = 0; i < workerResult.testOutputs.length; i++) {
+    const testOutput = workerResult.testOutputs[i];
+    const testCase = testCases[i];
+    let passed = false;
+    let actual: unknown = testOutput.actual;
+    let testError = testOutput.error;
+
+    if (!testError) {
+      try {
+        // Both values have crossed structured clone into this trusted realm.
+        passed = trustedStringify(actual) === trustedStringify(testCase.expected);
+      } catch (error) {
+        // BigInt and other non-JSON values followed the old grader's failure path.
+        actual = null;
+        testError = errorMessage(error);
+      }
+    } else {
+      actual = null;
+    }
+
+    if (!passed) allPassed = false;
+    testResults.push({
+      description: testCase.description,
+      passed,
+      actual,
+      expected: testCase.expected,
+      ...(testCase.hidden !== undefined ? { hidden: testCase.hidden } : {}),
+      ...(testError !== undefined ? { error: testError } : {}),
+    });
+  }
+
+  const firstFailed = testResults.find((testResult) => testResult.error);
+  const noTestCases = !workerResult.error && testCases.length === 0;
+  const missingFunction = workerResult.error?.startsWith('Fungsi "') === true;
+
+  return {
+    success: !workerResult.error && !noTestCases && allPassed && testResults.length === testCases.length,
+    output: workerResult.output,
+    testResults,
+    ...(workerResult.error !== undefined ? { error: workerResult.error } : {}),
+    ...(noTestCases
+      ? { friendlyError: 'Level ini belum punya kasus uji, jadi jawabanmu tidak bisa dinilai.' }
+      : missingFunction
+        ? { friendlyError: `Pastikan kamu membuat fungsi dengan nama "${workerResult.error?.match(/^Fungsi "([^"]+)"/)?.[1] || 'solution'}" yang mengembalikan (return) nilai jawaban.` }
+        : workerResult.error
+          ? { friendlyError: translateJsError(workerResult.error) }
+          : firstFailed
+            ? { friendlyError: translateJsError(firstFailed.error || 'Runtime error') }
+            : {}),
+  };
+}
+
 export function translateJsError(err: Error | string): string {
-  const msg = typeof err === 'string' ? err : err.message;
+  const msg = errorMessage(err);
 
   if (msg.includes('is not defined')) {
     const varName = msg.split(' ')[0];
@@ -51,7 +196,7 @@ export function translateJsError(err: Error | string): string {
   if (msg.includes('Unexpected token') || msg.includes('SyntaxError')) {
     return 'Ada kesalahan penulisan sintaks (tanda kurung, titik koma, atau kurung kurawal yang kurang/berlebih).';
   }
-  if (msg.includes('Maximum call stack') || msg.includes('timeout') || msg.includes('terlalu lama')) {
+  if (msg.includes('Maximum call stack') || msg.includes('timeout') || msg.includes('timed out') || msg.includes('terlalu lama')) {
     return TIMEOUT_FRIENDLY_ERROR;
   }
   return `Error eksekusi: ${msg}`;
@@ -63,31 +208,19 @@ export function translateJsError(err: Error | string): string {
  * Caps console logs to 200 items and 20 KB cumulative bytes.
  */
 const WORKER_RUNNER_CORE = `
-function translateJsErrorInternal(msg) {
-  if (msg.includes('is not defined')) {
-    var varName = msg.split(' ')[0];
-    return 'Variabel atau fungsi "' + varName + '" belum dibuat atau salah ketik. Periksa deklarasi (let/const/function).';
-  }
-  if (msg.includes('Cannot read properties of undefined') || msg.includes('Cannot read property')) {
-    return 'Mencoba membaca properti dari data yang bernilai undefined/kosong. Pastikan objek sudah memiliki nilai.';
-  }
-  if (msg.includes('is not a function')) {
-    return 'Mencoba memanggil sesuatu yang bukan fungsi. Pastikan nama fungsi dan method sudah benar (misal: array.map).';
-  }
-  if (msg.includes('Unexpected token') || msg.includes('SyntaxError')) {
-    return 'Ada kesalahan penulisan sintaks (tanda kurung, titik koma, atau kurung kurawal yang kurang/berlebih).';
-  }
-  if (msg.includes('Maximum call stack') || msg.includes('timeout') || msg.includes('terlalu lama')) {
-    return '${TIMEOUT_FRIENDLY_ERROR}';
-  }
-  return 'Error eksekusi: ' + msg;
-}
+var apply = Reflect.apply;
+var arrayIsArray = Array.isArray;
+var arraySlice = Array.prototype.slice;
+var arrayMap = Array.prototype.map;
+var arrayPush = Array.prototype.push;
+var objectJoin = Array.prototype.join;
+var stringFn = String;
+var objectStringify = JSON.stringify;
+var jsonParse = JSON.parse;
 
-function runSandboxed(payload) {
-  var userCode = payload.userCode;
+function runSandboxed(payload, factory) {
   var testCases = payload.testCases || [];
   var functionName = payload.functionName || 'solution';
-
   var logs = [];
   var logBytes = 0;
   var MAX_LOGS = 200;
@@ -95,138 +228,142 @@ function runSandboxed(payload) {
 
   function appendLog(prefix, args) {
     if (logs.length >= MAX_LOGS || logBytes >= MAX_LOG_BYTES) return;
-    var str = prefix + args.map(function(a) {
+    var parts = apply(arrayMap, args, [function(a) {
       try {
-        return typeof a === 'object' ? JSON.stringify(a) : String(a);
+        return typeof a === 'object' ? objectStringify(a) : stringFn(a);
       } catch (e) {
-        return String(a);
+        try { return stringFn(a); } catch (_) { return '[Objek tidak dapat ditampilkan]'; }
       }
-    }).join(' ');
+    }]);
+    var str = prefix + apply(objectJoin, parts, [' ']);
 
     if (logBytes + str.length > MAX_LOG_BYTES) {
-      logs.push('[Keluaran log dipotong karena melebihi batas 20 KB]');
+      apply(arrayPush, logs, ['[Keluaran log dipotong karena melebihi batas 20 KB]']);
       logBytes = MAX_LOG_BYTES;
       return;
     }
     logBytes += str.length;
-    logs.push(str);
+    apply(arrayPush, logs, [str]);
   }
 
   var capturedConsole = {
-    log: function() { appendLog('', Array.prototype.slice.call(arguments)); },
-    warn: function() { appendLog('[WARN] ', Array.prototype.slice.call(arguments)); },
-    error: function() { appendLog('[ERROR] ', Array.prototype.slice.call(arguments)); },
-    info: function() { appendLog('[INFO] ', Array.prototype.slice.call(arguments)); }
+    log: function() { appendLog('', apply(arraySlice, arguments, [])); },
+    warn: function() { appendLog('[WARN] ', apply(arraySlice, arguments, [])); },
+    error: function() { appendLog('[ERROR] ', apply(arraySlice, arguments, [])); },
+    info: function() { appendLog('[INFO] ', apply(arraySlice, arguments, [])); }
   };
 
   try {
-    // Explicitly shadow and undefine DOM/browser storage globals
-    var wrappedCode = 
-      '"use strict";\\n' +
-      'return (function(console, window, document, localStorage, sessionStorage, XMLHttpRequest, fetch) {\\n' +
-      userCode + '\\n' +
-      '  return typeof ' + functionName + ' !== "undefined" ? ' + functionName + ' : null;\\n' +
-      '});';
-
-    var factory = new Function(wrappedCode)();
-    var targetFn = factory(capturedConsole, undefined, undefined, undefined, undefined, undefined, undefined);
+    var targetFn = apply(factory, undefined, [
+      capturedConsole, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined
+    ]);
 
     if (typeof targetFn !== 'function') {
       return {
-        success: false,
+        executionToken: payload.executionToken,
         output: logs,
-        testResults: [],
-        error: 'Fungsi "' + functionName + '" tidak ditemukan di kodemu.',
-        friendlyError: 'Pastikan kamu membuat fungsi dengan nama "' + functionName + '" yang mengembalikan (return) nilai jawaban.'
+        testOutputs: [],
+        error: 'Fungsi "' + functionName + '" tidak ditemukan di kodemu.'
       };
     }
 
-    if (testCases.length > 0) {      var testResults = [];
-      for (var i = 0; i < testCases.length; i++) {
-        var tc = testCases[i];
-        try {
-          var inputArgs = Array.isArray(tc.input) ? tc.input : (tc.input !== undefined ? [tc.input] : []);
-          var clonedArgs = JSON.parse(JSON.stringify(inputArgs));
-          var actual = targetFn.apply(null, clonedArgs);
-          var isPassed = JSON.stringify(actual) === JSON.stringify(tc.expected);
-
-          testResults.push({
-            description: tc.description,
-            passed: isPassed,
-            actual: actual,
-            expected: tc.expected,
-            hidden: tc.hidden
-          });
-        } catch (testErr) {
-          var testErrMsg = testErr && testErr.message ? testErr.message : String(testErr);
-          testResults.push({
-            description: tc.description,
-            passed: false,
-            actual: null,
-            expected: tc.expected,
-            hidden: tc.hidden,
-            error: testErrMsg
-          });
-        }
-      }
-
-      var allPassed = testResults.every(function(t) { return t.passed; });
-      var firstFailed = null;
-      for (var j = 0; j < testResults.length; j++) {
-        if (testResults[j].error) {
-          firstFailed = testResults[j];
-          break;
-        }
-      }
-
-      return {
-        success: allPassed,
-        output: logs,
-        testResults: testResults,
-        friendlyError: firstFailed ? translateJsErrorInternal(firstFailed.error) : undefined
-      };
+    if (testCases.length === 0) {
+      return { executionToken: payload.executionToken, output: logs, testOutputs: [] };
     }
 
-    return {
-      success: false,
-      output: logs,
-      testResults: [],
-      friendlyError: 'Level ini belum punya kasus uji, jadi jawabanmu tidak bisa dinilai.'
-    };
+    var testOutputs = [];
+    for (var i = 0; i < testCases.length; i++) {
+      var tc = testCases[i];
+      try {
+        var inputArgs = arrayIsArray(tc.input) ? tc.input : (tc.input !== undefined ? [tc.input] : []);
+        var clonedArgs = jsonParse(objectStringify(inputArgs));
+        var actual = apply(targetFn, undefined, clonedArgs);
+        apply(arrayPush, testOutputs, [{ actual: actual }]);
+      } catch (testErr) {
+        var testErrMsg = testErr && testErr.message ? testErr.message : String(testErr);
+        apply(arrayPush, testOutputs, [{ actual: null, error: testErrMsg }]);
+      }
+    }
+
+    return { executionToken: payload.executionToken, output: logs, testOutputs: testOutputs };
   } catch (err) {
     var errMsg = err && err.message ? err.message : String(err);
     return {
-      success: false,
+      executionToken: payload.executionToken,
       output: logs,
-      testResults: [],
-      error: errMsg,
-      friendlyError: translateJsErrorInternal(errMsg)
+      testOutputs: [],
+      error: errMsg
     };
   }
 }
 `;
 
 const BROWSER_WORKER_SCRIPT = `
-${WORKER_RUNNER_CORE}
-self.onmessage = function(e) {
-  var result = runSandboxed(e.data);
-  self.postMessage(result);
-};
+(function() {
+  var workerGlobal = self;
+  var factoryCtor = Function;
+  var postSandboxResult = workerGlobal.postMessage.bind(workerGlobal);
+  var blockedGlobals = [
+    'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport',
+    'RTCPeerConnection', 'Worker', 'SharedWorker', 'BroadcastChannel',
+    'importScripts', 'caches', 'indexedDB', 'localStorage', 'sessionStorage',
+    'window', 'document', 'parent', 'top', 'opener', 'frames', 'process',
+    'require', 'module'
+  ];
+  for (var i = 0; i < blockedGlobals.length; i++) {
+    try {
+      Object.defineProperty(workerGlobal, blockedGlobals[i], {
+        value: undefined, writable: false, configurable: false
+      });
+    } catch (_) {}
+  }
+  try {
+    Object.defineProperty(workerGlobal.navigator, 'sendBeacon', {
+      value: undefined, writable: false, configurable: false
+    });
+  } catch (_) {}
+  ${WORKER_RUNNER_CORE}
+  workerGlobal.onmessage = function(e) {
+    var wrappedCode =
+      '"use strict";\\n' +
+      'return (function(console, window, document, localStorage, sessionStorage, XMLHttpRequest, fetch, self, globalThis, parent, top, opener, frames, importScripts, WebSocket, EventSource) {\\n' +
+      e.data.userCode + '\\n' +
+      '  return typeof ' + e.data.functionName + ' !== "undefined" ? ' + e.data.functionName + ' : null;\\n' +
+      '});';
+    var factory = factoryCtor(wrappedCode)();
+    postSandboxResult(runSandboxed(e.data, factory));
+  };
+})();
 `;
 
 const NODE_WORKER_SCRIPT = `
 const { workerData, parentPort } = require('node:worker_threads');
-${WORKER_RUNNER_CORE}
+const vm = require('node:vm');
 try {
-  const result = runSandboxed(workerData);
+  var context = vm.createContext(Object.create(null), {
+    codeGeneration: { strings: false, wasm: false }
+  });
+  var wrappedCode =
+    '(function(console, window, document, localStorage, sessionStorage, XMLHttpRequest, fetch, self, globalThis, parent, top, opener, frames, importScripts, WebSocket, EventSource) {\\n' +
+    '  "use strict";\\n' +
+    workerData.userCode + '\\n' +
+    '  return typeof ' + workerData.functionName + ' !== "undefined" ? ' + workerData.functionName + ' : null;\\n' +
+    '})';
+  var source = ${JSON.stringify(WORKER_RUNNER_CORE)} + '\\n' +
+    'var payload = ' + JSON.stringify(workerData) + ';\\n' +
+    'var factory = ' + wrappedCode + ';\\n' +
+    'runSandboxed(payload, factory);';
+  var result = new vm.Script(source, { filename: 'kantorku-sandbox.js' })
+    .runInContext(context, { timeout: 2900 });
   parentPort.postMessage(result);
 } catch (e) {
   parentPort.postMessage({
-    success: false,
+    executionToken: workerData.executionToken,
     output: [],
-    testResults: [],
-    error: e.message || String(e),
-    friendlyError: translateJsErrorInternal(e.message || String(e))
+    testOutputs: [],
+    error: e.message || String(e)
   });
 }
 `;
@@ -260,6 +397,7 @@ export async function runCodeWithTests(
     userCode,
     testCases,
     functionName: targetFunctionName,
+    executionToken: createExecutionToken(),
   };
 
   // Determine environment: Browser Web Worker vs Node.js worker_threads
@@ -305,10 +443,11 @@ export async function runCodeWithTests(
         }, EXECUTION_TIMEOUT_MS);
 
         worker.onmessage = (event) => {
-          const res = event.data;
+          const res = parseWorkerResult(event.data, payload.executionToken, testCases.length);
+          if (!res) return;
           cleanup();
           resolve({
-            ...res,
+            ...gradeWorkerResult(res, testCases),
             executionTimeMs: Math.round(performance.now() - startTime),
           });
         };
@@ -377,10 +516,12 @@ export async function runCodeWithTests(
         });
       }, EXECUTION_TIMEOUT_MS);
 
-      worker.on('message', (res: any) => {
+      worker.on('message', (message: unknown) => {
+        const res = parseWorkerResult(message, payload.executionToken, testCases.length);
+        if (!res) return;
         cleanup();
         resolve({
-          ...res,
+          ...gradeWorkerResult(res, testCases),
           executionTimeMs: Math.round(performance.now() - startTime),
         });
       });

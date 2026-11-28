@@ -1,3 +1,6 @@
+import type { ExcelCheck, SheetGrid } from '../types';
+import { ExcelFormulaEngine, extractFormulaFunctions, parseCellAddress, colRowToAddress } from './formula';
+
 export type RubricDimension =
   | 'correctness'
   | 'efficiency'
@@ -17,6 +20,14 @@ export const RUBRIC_LABELS: Record<RubricDimension, string> = {
 };
 
 export const RUBRIC_DIMENSIONS = Object.keys(RUBRIC_LABELS) as RubricDimension[];
+
+export const RUBRIC_HINTS: Record<RubricDimension, string> = {
+  correctness: 'Porsi tujuan pekerjaan yang lolos pemeriksaan.',
+  efficiency: 'Rumus tetap hidup saat input berubah (lolos uji mutasi).',
+  neatness: 'Kerapian dan standardisasi keluaran sesuai standar kantor.',
+  maintainability: 'Sel ringkasan memakai rumus/referensi, bukan angka keras.',
+  communication: 'Kejelasan klarifikasi dan pesan serah terima.',
+};
 
 export const UNMEASURED_RUBRIC: MeasuredRubric = {
   correctness: null,
@@ -42,6 +53,116 @@ export function correctnessFromObjectives(states: Record<string, ObjectiveState>
   const all = Object.values(states);
   if (all.length === 0) return 0;
   return clampScore((all.filter((state) => state.status === 'passed').length / all.length) * 100);
+}
+
+/** null bila tidak ada sinyal sama sekali, supaya UI tidak mengarang angka. */
+export function ratioScore(signals?: boolean[]): number | null {
+  if (!signals || signals.length === 0) return null;
+  return clampScore((signals.filter(Boolean).length / signals.length) * 100);
+}
+
+export interface ExcelRubricSignals {
+  values: boolean[];
+  formulas?: boolean[];
+  dynamic?: boolean[];
+  formats?: boolean[];
+}
+
+export function rubricFromExcelSignals(signals: ExcelRubricSignals): MeasuredRubric {
+  return {
+    ...UNMEASURED_RUBRIC,
+    correctness: ratioScore(signals.values) ?? 0,
+    maintainability: ratioScore(signals.formulas),
+    efficiency: ratioScore(signals.dynamic),
+    neatness: ratioScore(signals.formats),
+  };
+}
+
+function canonicalCell(address: string): string | null {
+  const parsed = parseCellAddress(address);
+  return parsed ? colRowToAddress(parsed.col, parsed.row) : null;
+}
+
+function formulaTokenMatches(
+  raw: string,
+  token: string,
+  precedents: Set<string>,
+  functions: Set<string>,
+): boolean {
+  const normalized = token.trim().toUpperCase();
+  if (normalized === '=') return raw.startsWith('=');
+  const cell = canonicalCell(normalized);
+  if (cell) return precedents.has(cell);
+  return functions.has(normalized);
+}
+
+export type GradedExcelCheck = Omit<ExcelCheck, 'objective'>;
+
+export interface ExcelCheckResult<Check extends GradedExcelCheck = GradedExcelCheck> {
+  check: Check;
+  actual: unknown;
+  valueOk: boolean;
+  formulaOk: boolean;
+  mutationOk: boolean;
+  formatOk: boolean | null;
+  ok: boolean;
+}
+
+export function evaluateExcelChecks<Check extends GradedExcelCheck>(sheet: SheetGrid, checks: Check[]): {
+  results: ExcelCheckResult<Check>[];
+  passed: boolean;
+  messages: string[];
+  rubric: MeasuredRubric;
+} {
+  const engine = new ExcelFormulaEngine(sheet);
+  const results = checks.map((check) => {
+    const raw = String(sheet[check.cell]?.raw ?? '').trim();
+    const actual = engine.getCellValue(check.cell);
+    const valueOk = ExcelFormulaEngine.valuesMatch(actual, check.expected);
+    const requiresFormula = Boolean(check.formulaIncludes?.length || check.requiredPrecedents?.length || check.mutation);
+    const evaluated = raw.startsWith('=') ? engine.evaluateFormula(raw.slice(1)) : null;
+    const precedents = new Set(evaluated?.precedents ?? []);
+    const functions = extractFormulaFunctions(raw);
+    const formulaOk = !requiresFormula || (
+      raw.startsWith('=') &&
+      (check.formulaIncludes ?? []).every((token) => formulaTokenMatches(raw, token, precedents, functions)) &&
+      (check.requiredPrecedents ?? []).every((cell) => precedents.has(canonicalCell(cell) ?? ''))
+    );
+    const mutation = check.mutation
+      ? ExcelFormulaEngine.testDynamicMutation(sheet, check.cell, [check.mutation], check.mutation.expected)
+      : null;
+    const mutationOk = !mutation || (mutation.isDynamic && mutation.matchesExpected === true);
+    const formatOk = check.format ? sheet[check.cell]?.format === check.format : null;
+    return {
+      check,
+      actual,
+      valueOk,
+      formulaOk,
+      mutationOk,
+      formatOk,
+      ok: valueOk && formulaOk && mutationOk && formatOk !== false,
+    };
+  });
+
+  const formulaSignals = results.filter((result) => Boolean(result.check.formulaIncludes?.length || result.check.requiredPrecedents?.length || result.check.mutation));
+  const mutationSignals = results.filter((result) => result.check.mutation);
+  const formatSignals = results.filter((result) => result.check.format);
+  const messages = results.filter((result) => !result.ok).map((result) => {
+    if (!result.mutationOk) return `${result.check.message} Rumus juga harus menghasilkan nilai yang benar setelah data diubah.`;
+    return result.check.message;
+  });
+
+  return {
+    results,
+    passed: results.length > 0 && results.every((result) => result.ok),
+    messages,
+    rubric: rubricFromExcelSignals({
+      values: results.map((result) => result.valueOk),
+      formulas: formulaSignals.map((result) => result.formulaOk),
+      dynamic: mutationSignals.map((result) => result.mutationOk),
+      formats: formatSignals.map((result) => result.formatOk === true),
+    }),
+  };
 }
 
 export interface CaseSignals {
@@ -79,6 +200,9 @@ export function evaluateCaseHandover(signals: CaseSignals): CaseEvaluation {
   if (deliverable?.checked && !signals.workChanged) {
     blockers.push('Berkas kerja masih persis seperti kondisi awal. Kerjakan permintaan klien dulu.');
   }
+  if (!deliverable?.checked) {
+    blockers.push('Hasil kerja kasus ini belum punya pemeriksaan deliverable, jadi serah terima belum bisa disahkan.');
+  }
   if (!signals.clarificationAnswered) {
     blockers.push('Kamu belum menjawab pertanyaan klarifikasi dari klien. Tanyakan atau pilih jawabannya dulu.');
   }
@@ -111,15 +235,7 @@ export function evaluateCaseHandover(signals: CaseSignals): CaseEvaluation {
     notes,
     rubric: {
       ...UNMEASURED_RUBRIC,
-      correctness: deliverable
-        ? deliverable.checked
-          ? deliverable.passed
-            ? 100
-            : 0
-          : null
-        : signals.workChanged
-        ? 100
-        : 0,
+      correctness: deliverable?.checked ? (deliverable.passed ? 100 : 0) : null,
       communication: clampScore((signals.handoverWritten ? 70 : 0) + (signals.clarificationOptimal ? 30 : 0)),
     },
   };

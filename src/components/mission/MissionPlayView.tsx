@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useGameStore, type RewardNotice } from '../../store/useGameStore';
+import React, { useRef, useState } from 'react';
+import { useGameStore, type MissionResultContext, type RewardNotice } from '../../store/useGameStore';
 import { TIERS } from '../../types';
 import { LEVELS } from '../../content/levels';
 import { CharacterAvatar } from '../character/CharacterAvatar';
@@ -36,18 +36,23 @@ import {
 import { QuickSettingsModal } from '../../features/settings/QuickSettingsModal';
 import { ALL_LESSONS } from '../../content/lessons';
 import { ErrorBoundary } from '../common/ErrorBoundary';
+import { ModalDialog } from '../common/ModalDialog';
 import { isBlankWorkSubmission, BLANK_SUBMISSION_MESSAGE } from '../../engine/submissionGuard';
 import {
   MeasuredRubric,
   RUBRIC_DIMENSIONS,
+  RUBRIC_HINTS,
   RUBRIC_LABELS,
   UNMEASURED_RUBRIC,
   correctnessFromObjectives,
+  evaluateExcelChecks,
+  rubricFromExcelSignals,
 } from '../../engine/evaluation';
 import { VIEW_LABELS } from '../../store/useGameStore';
 
 export const MissionPlayView: React.FC = () => {
   const {
+    activeProfileId,
     activeLevelId,
     activeSheet,
     activeCode,
@@ -80,6 +85,7 @@ export const MissionPlayView: React.FC = () => {
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [dialogueResponse, setDialogueResponse] = useState<string | null>(null);
   const [objectiveStates, setObjectiveStates] = useState<Record<string, { status: 'untested' | 'passed' | 'failed'; reason?: string }>>({});
+  const validationRunRef = useRef(0);
 
   const [validationOutput, setValidationOutput] = useState<{
     passed: boolean;
@@ -89,7 +95,9 @@ export const MissionPlayView: React.FC = () => {
     rubric: MeasuredRubric;
   } | null>(null);
 
-  const level = LEVELS.find((l) => l.id === activeLevelId) || LEVELS[0];
+  const activeLevel = LEVELS.find((l) => l.id === activeLevelId);
+  const isKnownMission = Boolean(activeLevel);
+  const level = activeLevel || LEVELS[0];
   const activeDialogNode = level.dialogue[0];
 
   React.useEffect(() => {
@@ -100,12 +108,17 @@ export const MissionPlayView: React.FC = () => {
     setEditorExpanded(false);
   }, [activeLevelId]);
 
+  React.useEffect(() => () => {
+    validationRunRef.current += 1;
+  }, [activeLevelId, activeCode, activeProfileId]);
+
   React.useEffect(() => {
     if (!editorExpanded) return;
     const handleExpandedKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // Let inputs/textareas (inline cell editor, formula dialog) handle their own Escape first.
+      // Let inline editors and the topmost native dialog handle their own Escape first.
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       setEditorExpanded(false);
     };
     const previousOverflow = document.body.style.overflow;
@@ -117,15 +130,6 @@ export const MissionPlayView: React.FC = () => {
     };
   }, [editorExpanded]);
 
-  React.useEffect(() => {
-    if (!showResultModal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowResultModal(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showResultModal]);
-
   const handleSelectChoice = (choice: any) => {
     sound.playClick();
     setSelectedChoiceId(choice.id);
@@ -136,13 +140,23 @@ export const MissionPlayView: React.FC = () => {
   };
 
   const handleValidate = async () => {
+    if (!isKnownMission) return;
     sound.playClick();
+    const validationRun = ++validationRunRef.current;
+    const resultContext: MissionResultContext = {
+      profileId: activeProfileId,
+      levelId: activeLevelId || level.id,
+      code: activeCode,
+    };
 
     let passed = false;
     const feedbackList: string[] = [];
     let rubric: MeasuredRubric = UNMEASURED_RUBRIC;
     let blank = false;
     const newObjectiveStates: Record<string, { status: 'untested' | 'passed' | 'failed'; reason?: string }> = {};
+    const scoreExcel = (values: boolean[], formulas?: boolean[], dynamic?: boolean[], formats?: boolean[]) => {
+      rubric = rubricFromExcelSignals({ values, formulas, dynamic, formats });
+    };
 
     if (isBlankWorkSubmission(level, { sheet: activeSheet, code: activeCode, word: activeWord, html: activeHtml, css: activeCss })) {
       blank = true;
@@ -154,22 +168,11 @@ export const MissionPlayView: React.FC = () => {
       const engine = new ExcelFormulaEngine(activeSheet);
 
       if (level.excelChecks?.length) {
-        const results = level.excelChecks.map((check) => {
-          const raw = String(activeSheet[check.cell]?.raw ?? '').toUpperCase();
-          const actual = engine.getCellValue(check.cell);
-          const valueOk =
-            typeof check.expected === 'number'
-              ? typeof actual === 'number' && Math.abs(actual - check.expected) < 0.005
-              : String(actual).trim().toLowerCase() === check.expected.toLowerCase();
-          const formulaOk = (check.formulaIncludes ?? []).every((f) => raw.includes(f.toUpperCase()));
-          return { check, ok: valueOk && formulaOk };
-        });
-        passed = results.every((r) => r.ok);
-        if (passed) {
-          feedbackList.push('Semua sel sudah tepat. Rumusmu menghasilkan angka yang benar.');
-        } else {
-          results.filter((r) => !r.ok).forEach((r) => feedbackList.push(r.check.message));
-        }
+        const evaluation = evaluateExcelChecks(activeSheet, level.excelChecks);
+        const results = evaluation.results;
+        passed = evaluation.passed;
+        rubric = evaluation.rubric;
+        feedbackList.push(...(passed ? ['Semua sel sudah tepat. Rumusmu menghasilkan angka yang benar.'] : evaluation.messages));
         level.objectives.forEach((obj, idx) => {
           const group = results.filter((r) => r.check.objective === idx);
           const ok = group.length > 0 && group.every((r) => r.ok);
@@ -186,6 +189,12 @@ export const MissionPlayView: React.FC = () => {
         const b2Ok = b2 === 55000;
         const b3Ok = b3 === 12000;
         const b4Ok = b4 === 35000;
+        scoreExcel(
+          [b2Ok, b3Ok, b4Ok],
+          undefined,
+          undefined,
+          [activeSheet.B2?.format === 'rupiah', activeSheet.B3?.format === 'rupiah', activeSheet.B4?.format === 'rupiah'],
+        );
 
         newObjectiveStates['obj-1'] = {
           status: b2Ok ? 'passed' : 'failed',
@@ -210,12 +219,18 @@ export const MissionPlayView: React.FC = () => {
         const rawB5 = String(activeSheet['B5']?.raw ?? '').toUpperCase().trim();
         const valB5 = engine.getCellValue('B5');
         const mut = rawB5.startsWith('=SUM')
-          ? ExcelFormulaEngine.testDynamicMutation(activeSheet, 'B5', [{ cell: 'B2', delta: 5000 }])
-          : { isDynamic: false };
+          ? ExcelFormulaEngine.testDynamicMutation(
+              activeSheet,
+              'B5',
+              [{ cell: 'B2', delta: 5000 }, { cell: 'B4', delta: 7000 }],
+              114000,
+            )
+          : { isDynamic: false, matchesExpected: false };
 
         const sumOk = rawB5.startsWith('=SUM');
         const valOk = valB5 === 102000;
-        const mutOk = mut.isDynamic;
+        const mutOk = mut.isDynamic && mut.matchesExpected === true;
+        scoreExcel([valOk], [sumOk], [mutOk], [activeSheet.B5?.format === 'rupiah']);
 
         level.objectives.forEach((obj, idx) => {
           if (idx === 0) {
@@ -236,7 +251,7 @@ export const MissionPlayView: React.FC = () => {
           }
         });
 
-        if (valB5 === 102000 && rawB5.startsWith('=SUM') && mut.isDynamic) {
+        if (valB5 === 102000 && rawB5.startsWith('=SUM') && mutOk) {
           passed = true;
           feedbackList.push('Hebat! Rumus =SUM(B2:B4) bekerja secara dinamis dan lolos uji mutasi!');
         } else if (valB5 === 102000 && !rawB5.startsWith('=')) {
@@ -249,6 +264,7 @@ export const MissionPlayView: React.FC = () => {
         const rawB6 = String(activeSheet['B6']?.raw ?? '').toUpperCase();
         const avgOk = rawB6.startsWith('=AVERAGE') || rawB6.startsWith('=AVG');
         const valOk = valB6 === 2500000;
+        scoreExcel([valOk], [avgOk], undefined, [activeSheet.B6?.format === 'rupiah']);
 
         passed = avgOk && valOk;
         if (passed) {
@@ -272,6 +288,7 @@ export const MissionPlayView: React.FC = () => {
 
         const maxOk = (valB7 === 8900000) && rawB7.startsWith('=MAX');
         const minOk = (valB8 === 2600000) && rawB8.startsWith('=MIN');
+        scoreExcel([valB7 === 8900000, valB8 === 2600000], [rawB7.startsWith('=MAX'), rawB8.startsWith('=MIN')]);
 
         passed = maxOk && minOk;
         if (passed) {
@@ -294,6 +311,7 @@ export const MissionPlayView: React.FC = () => {
 
         const countaOk = (valB7 === 5) && rawB7.startsWith('=COUNTA');
         const countOk = (valB8 === 4) && rawB8.startsWith('=COUNT');
+        scoreExcel([valB7 === 5, valB8 === 4], [rawB7.startsWith('=COUNTA'), rawB8.startsWith('=COUNT')]);
 
         passed = countaOk && countOk;
         if (passed) {
@@ -319,6 +337,10 @@ export const MissionPlayView: React.FC = () => {
         const inOk = (valB6 === 8250000) && rawB6.startsWith('=SUM');
         const outOk = (valC6 === 2550000) && rawC6.startsWith('=SUM');
         const balanceOk = (valD6 === 5700000) && rawD6.startsWith('=');
+        scoreExcel(
+          [valB6 === 8250000, valC6 === 2550000, valD6 === 5700000],
+          [rawB6.startsWith('=SUM'), rawC6.startsWith('=SUM'), rawD6.startsWith('=')],
+        );
 
         passed = inOk && outOk && balanceOk;
         if (passed) {
@@ -337,7 +359,9 @@ export const MissionPlayView: React.FC = () => {
         const c2 = engine.getCellValue('C2');
         const rawC2 = String(activeSheet['C2']?.raw ?? '').toUpperCase();
 
-        if (c2 === 220000 && (rawC2.includes('$E$1') || rawC2.includes('E$1') || rawC2.includes('$E1'))) {
+        const absoluteOk = rawC2.includes('$E$1') || rawC2.includes('E$1') || rawC2.includes('$E1');
+        scoreExcel([c2 === 220000], [rawC2.startsWith('=') && absoluteOk]);
+        if (c2 === 220000 && absoluteOk) {
           passed = true;
           feedbackList.push('Luar biasa! Referensi absolut ($E$1) menjaga integritas formula.');
         } else {
@@ -353,10 +377,20 @@ export const MissionPlayView: React.FC = () => {
         const d2 = engine.getCellValue('D2');
         const d3 = engine.getCellValue('D3');
         const d4 = engine.getCellValue('D4');
+        const rawD2 = String(activeSheet.D2?.raw ?? '').toUpperCase();
+        const rawD3 = String(activeSheet.D3?.raw ?? '').toUpperCase();
+        const rawD4 = String(activeSheet.D4?.raw ?? '').toUpperCase();
 
-        const ok2 = Math.round(Number(d2)) === 157250;
-        const ok3 = Math.round(Number(d3)) === 205625;
-        const ok4 = Math.round(Number(d4)) === 371250;
+        const value2 = Math.round(Number(d2)) === 157250;
+        const value3 = Math.round(Number(d3)) === 205625;
+        const value4 = Math.round(Number(d4)) === 371250;
+        const formula2 = rawD2.startsWith('=ROUND');
+        const formula3 = rawD3.startsWith('=ROUND');
+        const formula4 = rawD4.startsWith('=ROUND');
+        const ok2 = value2 && formula2;
+        const ok3 = value3 && formula3;
+        const ok4 = value4 && formula4;
+        scoreExcel([value2, value3, value4], [formula2, formula3, formula4]);
 
         passed = ok2 && ok3 && ok4;
         if (passed) {
@@ -374,6 +408,7 @@ export const MissionPlayView: React.FC = () => {
       } else if (level.id === 'excel-t2-03') {
         const c7 = engine.getCellValue('C7');
         const rawC7 = String(activeSheet['C7']?.raw ?? '').toUpperCase();
+        scoreExcel([c7 === 2500000], [rawC7.startsWith('=SUMIF')]);
         passed = (c7 === 2500000) && rawC7.startsWith('=SUMIF');
 
         if (passed) {
@@ -390,6 +425,7 @@ export const MissionPlayView: React.FC = () => {
       } else if (level.id === 'excel-t2-04') {
         const b7 = engine.getCellValue('B7');
         const rawB7 = String(activeSheet['B7']?.raw ?? '').toUpperCase();
+        scoreExcel([b7 === 3], [rawB7.startsWith('=COUNTIF')]);
         passed = (b7 === 3) && rawB7.startsWith('=COUNTIF');
 
         if (passed) {
@@ -406,6 +442,7 @@ export const MissionPlayView: React.FC = () => {
       } else if (level.id === 'excel-t2-05') {
         const b7 = engine.getCellValue('B7');
         const rawB7 = String(activeSheet['B7']?.raw ?? '').toUpperCase();
+        scoreExcel([b7 === 1800000], [rawB7.startsWith('=AVERAGEIF')]);
         passed = (b7 === 1800000) && rawB7.startsWith('=AVERAGEIF');
 
         if (passed) {
@@ -424,10 +461,17 @@ export const MissionPlayView: React.FC = () => {
         const rawD2 = String(activeSheet['D2']?.raw ?? '').toUpperCase();
         const c7 = engine.getCellValue('C7');
         const c8 = engine.getCellValue('C8');
+        const rawC7 = String(activeSheet.C7?.raw ?? '').toUpperCase();
+        const rawC8 = String(activeSheet.C8?.raw ?? '').toUpperCase();
 
-        const commOk = (d2 === 150000) && (rawD2.includes('$E$1') || rawD2.includes('E$1') || rawD2.includes('$E1'));
-        const sumifOk = (c7 === 9500000);
-        const countifOk = (c8 === 3);
+        const absoluteOk = rawD2.includes('$E$1') || rawD2.includes('E$1') || rawD2.includes('$E1');
+        const commOk = (d2 === 150000) && rawD2.startsWith('=') && absoluteOk;
+        const sumifOk = (c7 === 9500000) && rawC7.startsWith('=SUMIF');
+        const countifOk = (c8 === 3) && rawC8.startsWith('=COUNTIF');
+        scoreExcel(
+          [d2 === 150000, c7 === 9500000, c8 === 3],
+          [rawD2.startsWith('=') && absoluteOk, rawC7.startsWith('=SUMIF'), rawC8.startsWith('=COUNTIF')],
+        );
 
         passed = commOk && sumifOk && countifOk;
         if (passed) {
@@ -446,8 +490,13 @@ export const MissionPlayView: React.FC = () => {
         const c2 = engine.getCellValue('C2');
         const c3 = engine.getCellValue('C3');
         const c4 = engine.getCellValue('C4');
+        const formulas = ['C2', 'C3', 'C4'].map((cell) => String(activeSheet[cell]?.raw ?? '').toUpperCase().startsWith('=IF'));
+        scoreExcel(
+          [String(c2).toUpperCase() === 'LULUS', String(c3).toUpperCase() === 'REMEDIAL', String(c4).toUpperCase() === 'LULUS'],
+          formulas,
+        );
 
-        if (String(c2).toUpperCase() === 'LULUS' && String(c3).toUpperCase() === 'REMEDIAL' && String(c4).toUpperCase() === 'LULUS') {
+        if (String(c2).toUpperCase() === 'LULUS' && String(c3).toUpperCase() === 'REMEDIAL' && String(c4).toUpperCase() === 'LULUS' && formulas.every(Boolean)) {
           passed = true;
           feedbackList.push('Logika kondisional IF berhasil mengevaluasi status kelulusan dengan tepat.');
         } else {
@@ -464,10 +513,15 @@ export const MissionPlayView: React.FC = () => {
         const d3 = engine.getCellValue('D3');
         const d4 = engine.getCellValue('D4');
 
-        const isFilled = (addr: string) => String(activeSheet[addr]?.raw ?? '').trim() !== '';
-        const ok2 = isFilled('D2') && Number(d2) === 1500000;
-        const ok3 = isFilled('D3') && Number(d3) === 0;
-        const ok4 = isFilled('D4') && Number(d4) === 0;
+        const formulaCells = ['D2', 'D3', 'D4'];
+        const formulas = formulaCells.map((cell) => {
+          const raw = String(activeSheet[cell]?.raw ?? '').toUpperCase();
+          return raw.startsWith('=IF') && raw.includes('AND');
+        });
+        const ok2 = formulas[0] && Number(d2) === 1500000;
+        const ok3 = formulas[1] && Number(d3) === 0;
+        const ok4 = formulas[2] && Number(d4) === 0;
+        scoreExcel([Number(d2) === 1500000, Number(d3) === 0, Number(d4) === 0], formulas);
 
         passed = ok2 && ok3 && ok4;
         if (passed) {
@@ -488,8 +542,11 @@ export const MissionPlayView: React.FC = () => {
 
         const okLeft = b2 === 'GUD';
         const okRight = c2 === 'EXP';
+        const leftFormula = String(activeSheet.B2?.raw ?? '').toUpperCase().startsWith('=LEFT');
+        const rightFormula = String(activeSheet.C2?.raw ?? '').toUpperCase().startsWith('=RIGHT');
+        scoreExcel([okLeft, okRight], [leftFormula, rightFormula]);
 
-        passed = okLeft && okRight;
+        passed = okLeft && okRight && leftFormula && rightFormula;
         if (passed) {
           feedbackList.push('Tuntas! Fungsi LEFT dan RIGHT sukses mengekstrak kode fasilitas dan status batch.');
         } else {
@@ -508,8 +565,11 @@ export const MissionPlayView: React.FC = () => {
 
         const okMid = b2 === '8821';
         const okLen = c2 === 12;
+        const midFormula = String(activeSheet.B2?.raw ?? '').toUpperCase().startsWith('=MID');
+        const lenFormula = String(activeSheet.C2?.raw ?? '').toUpperCase().startsWith('=LEN');
+        scoreExcel([okMid, okLen], [midFormula, lenFormula]);
 
-        passed = okMid && okLen;
+        passed = okMid && okLen && midFormula && lenFormula;
         if (passed) {
           feedbackList.push('Presisi! Nomor seri terekstrak dengan MID dan panjang string terverifikasi dengan LEN.');
         } else {
@@ -528,8 +588,13 @@ export const MissionPlayView: React.FC = () => {
 
         const okClean = b2 === 'BUDI SANTOSO';
         const okConcat = d2.includes('BUDI SANTOSO') && d2.includes('FINANCE');
+        const rawB2 = String(activeSheet.B2?.raw ?? '').toUpperCase();
+        const rawD2 = String(activeSheet.D2?.raw ?? '').toUpperCase();
+        const cleanFormula = rawB2.startsWith('=UPPER') && rawB2.includes('TRIM');
+        const concatFormula = rawD2.startsWith('=CONCATENATE');
+        scoreExcel([okClean, okConcat], [cleanFormula, concatFormula]);
 
-        passed = okClean && okConcat;
+        passed = okClean && okConcat && cleanFormula && concatFormula;
         if (passed) {
           feedbackList.push('Data bersih dan rapi! TRIM, UPPER, dan CONCATENATE sukses menstandarkan kartu akses.');
         } else {
@@ -548,10 +613,22 @@ export const MissionPlayView: React.FC = () => {
         const f2 = Number(engine.getCellValue('F2'));
         const f5 = Number(engine.getCellValue('F5'));
 
-        const nameOk = b2 === 'AHMAD FAUZI';
-        const bonusOk = e2 === 1000000;
-        const netOk = f2 === 6000000;
-        const totalOk = f5 === 18500000;
+        const rawB2 = String(activeSheet.B2?.raw ?? '').toUpperCase();
+        const rawE2 = String(activeSheet.E2?.raw ?? '').toUpperCase();
+        const rawF2 = String(activeSheet.F2?.raw ?? '').toUpperCase();
+        const rawF5 = String(activeSheet.F5?.raw ?? '').toUpperCase();
+        const nameFormula = rawB2.startsWith('=UPPER') && rawB2.includes('TRIM');
+        const bonusFormula = rawE2.startsWith('=IF');
+        const netFormula = rawF2.startsWith('=') && rawF2.includes('D2') && rawF2.includes('E2');
+        const totalFormula = rawF5.startsWith('=SUM');
+        const nameOk = b2 === 'AHMAD FAUZI' && nameFormula;
+        const bonusOk = e2 === 1000000 && bonusFormula;
+        const netOk = f2 === 6000000 && netFormula;
+        const totalOk = f5 === 18500000 && totalFormula;
+        scoreExcel(
+          [b2 === 'AHMAD FAUZI', e2 === 1000000, f2 === 6000000, f5 === 18500000],
+          [nameFormula, bonusFormula, netFormula, totalFormula],
+        );
 
         passed = nameOk && bonusOk && netOk && totalOk;
         if (passed) {
@@ -570,7 +647,13 @@ export const MissionPlayView: React.FC = () => {
         const b2 = engine.getCellValue('B2');
         const b3 = engine.getCellValue('B3');
 
-        if (String(b2).toLowerCase() === 'marketing' && String(b3).toLowerCase() === 'finance') {
+        const lookupFormula = (cell: string) => {
+          const raw = String(activeSheet[cell]?.raw ?? '').toUpperCase();
+          return raw.startsWith('=VLOOKUP') || raw.startsWith('=XLOOKUP');
+        };
+        const formulas = [lookupFormula('B2'), lookupFormula('B3')];
+        scoreExcel([String(b2).toLowerCase() === 'marketing', String(b3).toLowerCase() === 'finance'], formulas);
+        if (String(b2).toLowerCase() === 'marketing' && String(b3).toLowerCase() === 'finance' && formulas.every(Boolean)) {
           passed = true;
           feedbackList.push('VLOOKUP relasional berhasil menghubungkan master divisi!');
         } else {
@@ -603,6 +686,13 @@ export const MissionPlayView: React.FC = () => {
       });
     } else if (level.module === 'coding') {
       const execResult = await runCodeWithTests(activeCode, level.testCases || [], extractFunctionName(activeCode));
+      const current = useGameStore.getState();
+      if (
+        validationRunRef.current !== validationRun
+        || current.activeProfileId !== resultContext.profileId
+        || current.activeLevelId !== resultContext.levelId
+        || current.activeCode !== resultContext.code
+      ) return;
       passed = execResult.success;
       if (passed) {
         feedbackList.push('Semua unit test (visible & hidden) berhasil dieksekusi dengan bersih!');
@@ -659,10 +749,10 @@ export const MissionPlayView: React.FC = () => {
         spread: 70,
         origin: { y: 0.6 },
       });
-      setReward(recordMissionSuccess(level.id, stars, level.xpReward, level.coinReward));
+      setReward(recordMissionSuccess(level.id, stars, level.xpReward, level.coinReward, resultContext));
     } else {
       setReward(null);
-      recordMissionFail(feedbackList[0] || 'Hasil belum memenuhi rubrik.');
+      recordMissionFail(feedbackList[0] || 'Hasil belum memenuhi rubrik.', resultContext);
     }
   };
 
@@ -673,6 +763,24 @@ export const MissionPlayView: React.FC = () => {
     if (level.character === 'maya') return 'Maya (HR)';
     return level.character;
   })();
+
+  if (!isKnownMission) {
+    return (
+      <div className="app-workspace max-w-lg mx-auto py-12 text-center space-y-4">
+        <h1 className="text-xl font-black text-slate-900 dark:text-white">Misi tidak ditemukan</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Data misi tersimpan tidak dikenali. Tidak ada pekerjaan yang dinilai atau hadiah yang diberikan.
+        </p>
+        <button
+          type="button"
+          onClick={() => setView(returnView)}
+          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-sm cursor-pointer"
+        >
+          Kembali ke {backLabel}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="app-workspace flex flex-col w-full max-w-6xl mx-auto pb-4 gap-2 safe-bottom">
@@ -1037,22 +1145,27 @@ export const MissionPlayView: React.FC = () => {
 
       {/* Dialog History Modal */}
       {showHistoryModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 safe-top safe-bottom safe-horizontal">
-          <div role="dialog" aria-modal="true" aria-label="Hasil tugas" className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 flex flex-col gap-4 animate-in fade-in zoom-in-95">
+        <ModalDialog
+          labelledBy="mission-history-title"
+          describedBy="mission-history-content"
+          onDismiss={() => setShowHistoryModal(false)}
+          panelClassName="max-w-md"
+        >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
                 <MessageCircle className="w-4 h-4 text-emerald-700" />
-                <span>Log Riwayat Dialog Adegan</span>
+                <span id="mission-history-title">Log Riwayat Dialog Adegan</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowHistoryModal(false)}
+                aria-label="Tutup riwayat dialog"
                 className="text-slate-500 hover:text-slate-600 font-bold p-1.5 cursor-pointer min-h-[44px] min-w-[44px]"
               >
                 ✕
               </button>
             </div>
-            <div className="space-y-3 max-h-72 overflow-y-auto">
+            <div id="mission-history-content" className="space-y-3 max-h-72 overflow-y-auto">
               {level.dialogue.map((d, i) => (
                 <div key={i} className="p-3 rounded-2xl bg-slate-50 border border-slate-200/60 text-xs">
                   <span className="font-bold text-slate-800 capitalize">{d.speaker}: </span>
@@ -1060,14 +1173,17 @@ export const MissionPlayView: React.FC = () => {
                 </div>
               ))}
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       {/* Result Modal - stacked rubric for mobile */}
       {showResultModal && validationOutput && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6 safe-top safe-bottom safe-horizontal">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 flex flex-col gap-4 animate-in fade-in zoom-in-95">
+        <ModalDialog
+          labelledBy="mission-result-title"
+          describedBy="mission-result-description"
+          onDismiss={() => setShowResultModal(false)}
+          panelClassName="max-w-md"
+        >
             <div className="text-center">
               {validationOutput.passed ? (
                 <div className="inline-flex p-3 bg-emerald-100 rounded-full text-emerald-700 mb-2">
@@ -1078,14 +1194,14 @@ export const MissionPlayView: React.FC = () => {
                   <AlertCircle className="w-8 h-8" />
                 </div>
               )}
-              <h3 className="text-xl font-extrabold text-slate-900">
+              <h3 id="mission-result-title" className="text-xl font-extrabold text-slate-900">
                 {validationOutput.passed
                   ? 'Misi Berhasil Diselesaikan!'
                   : validationOutput.blank
                     ? 'Belum Ada Perubahan'
                     : 'Masih Ada Kesalahan'}
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <p id="mission-result-description" className="text-xs text-slate-500 mt-1">
                 {validationOutput.passed
                   ? 'Pekerjaanmu memenuhi standar mutu PT Maju Sejahtera.'
                   : validationOutput.blank
@@ -1130,7 +1246,12 @@ export const MissionPlayView: React.FC = () => {
                   {RUBRIC_DIMENSIONS.map((dimension) => {
                     const score = validationOutput.rubric[dimension];
                     return (
-                      <div key={dimension} className="p-2 rounded-xl bg-slate-50 border border-slate-200/60">
+                      <div
+                        key={dimension}
+                        title={RUBRIC_HINTS[dimension]}
+                        aria-label={`${RUBRIC_LABELS[dimension]}: ${RUBRIC_HINTS[dimension]}`}
+                        className="p-2 rounded-xl bg-slate-50 border border-slate-200/60"
+                      >
                         <span className="text-slate-500 text-[11px] block">{RUBRIC_LABELS[dimension]}</span>
                         <div className={`font-bold text-xs ${score === null ? 'text-slate-500' : 'text-slate-800'}`}>
                           {score === null ? 'Belum diukur' : `${score}%`}
@@ -1139,9 +1260,9 @@ export const MissionPlayView: React.FC = () => {
                     );
                   })}
                 </div>
-                {validationOutput.rubric.efficiency === null && (
+                {RUBRIC_DIMENSIONS.some((dimension) => validationOutput.rubric[dimension] === null) && (
                   <p className="text-[10px] text-slate-500">
-                    Dimensi bertuliskan "Belum diukur" belum dinilai otomatis pada misi ini.
+                    &quot;Belum diukur&quot; berarti engine belum punya bukti otomatis untuk dimensi tersebut, bukan skor nol.
                   </p>
                 )}
               </div>
@@ -1202,8 +1323,7 @@ export const MissionPlayView: React.FC = () => {
                 </>
               )}
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       <QuickSettingsModal

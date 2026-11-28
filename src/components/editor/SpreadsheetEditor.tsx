@@ -1,8 +1,10 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { SheetGrid, CellData } from '../../types';
-import { ExcelFormulaEngine, formatCellValue, parseCellAddress, colRowToAddress } from '../../engine/formula';
+import { ExcelFormulaEngine, EvaluationResult, formatCellValue, parseCellAddress, colRowToAddress } from '../../engine/formula';
 import { settingsRepo } from '../../features/settings/settingsRepository';
+import { useSettings } from '../../features/settings/useSettings';
 import { DollarSign, Percent, Hash, Undo2, Redo2, Maximize2, X, Check } from 'lucide-react';
+import { ModalDialog } from '../common/ModalDialog';
 
 interface SpreadsheetEditorProps {
   grid: SheetGrid;
@@ -20,6 +22,21 @@ interface UndoHistoryEntry {
   grid: SheetGrid;
 }
 
+interface FormulaDisplayState {
+  engine: ExcelFormulaEngine;
+  windowKey: string;
+  results: Record<string, EvaluationResult>;
+}
+
+export function shouldIgnoreSpreadsheetShortcut(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, button, a, [role="button"], [role="textbox"], [role="dialog"], [aria-modal="true"], [contenteditable]:not([contenteditable="false"])'
+    )
+  );
+}
+
 export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   grid,
   onCellChange,
@@ -34,6 +51,12 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   // Large formula editor for long formulas
   const [formulaModalOpen, setFormulaModalOpen] = useState<boolean>(false);
   const [formulaDraft, setFormulaDraft] = useState<string>('');
+  const [formulaDraftPreview, setFormulaDraftPreview] = useState<{ tone: 'muted' | 'error' | 'ok'; text: string }>({
+    tone: 'muted',
+    text: 'Belum ada isi',
+  });
+  const { settings } = useSettings();
+  const previewDebounceMs = Math.max(0, Number(settings.code_preview_debounce) || 300);
 
   // Column Widths with Resizing & Auto-fit
   const [colWidths, setColWidths] = useState<Record<string, number>>(() => {
@@ -86,6 +109,30 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   const startRowIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - overscan);
   const visibleCount = Math.ceil(containerHeight / ROW_HEIGHT) + overscan * 2;
   const endRowIndex = Math.min(TOTAL_ROWS - 1, startRowIndex + visibleCount);
+  const displayWindowKey = `${startRowIndex}:${endRowIndex}`;
+  const [formulaDisplay, setFormulaDisplay] = useState<FormulaDisplayState | null>(null);
+
+  // Evaluate only after React commits the current grid/window. The display cache shares
+  // dependency values between cells; it is deliberately separate from grading.
+  useEffect(() => {
+    let cancelled = false;
+    const results: Record<string, EvaluationResult> = {};
+    engine.withDisplayCache(() => {
+      for (let row = startRowIndex; row <= endRowIndex; row++) {
+        for (const col of ALL_COLS) {
+          const address = `${col}${row + 1}`;
+          const raw = String(grid[address]?.raw ?? '');
+          if (raw.startsWith('=')) {
+            results[address] = engine.evaluateFormula(raw.substring(1));
+          }
+        }
+      }
+    });
+    if (!cancelled) setFormulaDisplay({ engine, windowKey: displayWindowKey, results });
+    return () => {
+      cancelled = true;
+    };
+  }, [engine, grid, startRowIndex, endRowIndex, displayWindowKey]);
 
   // Range normalization
   const selectedRange = useMemo(() => {
@@ -334,8 +381,15 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   // Keyboard navigation & Shortcuts (Arrows, Tab, Enter, F2, Ctrl+C/V/Z)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Let form fields (inline cell editor, formula bar, dialogs) handle their own keys.
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.defaultPrevented || e.isComposing || shouldIgnoreSpreadsheetShortcut(e.target)) return;
+      // A modal elsewhere in the page must also suspend sheet-level shortcuts.
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [aria-modal="true"]')) return;
+      const target = e.target;
+      const isInGrid = target instanceof Node && Boolean(containerRef.current?.contains(target));
+      // Keep the existing initial page-body keyboard flow, but do not claim shortcuts
+      // from focused controls elsewhere (CodeMirror, TipTap, toolbar buttons, etc.).
+      const isDocumentSurface = target === document.body || target === document.documentElement || target === containerRef.current;
+      if (!isInGrid && !isDocumentSurface) return;
 
       // Undo / Redo
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -363,7 +417,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           if (text) {
             applyChangeWithHistory(selectedCell, { raw: text.trim() });
           }
-        });
+        }).catch(() => {});
         return;
       }
 
@@ -430,16 +484,30 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 
   const currentCellData = grid[selectedCell] || { raw: '' };
 
-  const formulaDraftPreview = useMemo(() => {
-    const raw = formulaDraft.trim();
-    if (!raw) return { tone: 'muted' as const, text: 'Belum ada isi' };
-    if (!raw.startsWith('=')) return { tone: 'muted' as const, text: 'Disimpan sebagai teks/angka' };
-    const evaluated = engine.evaluateFormula(raw.slice(1));
-    if (evaluated.error) {
-      return { tone: 'error' as const, text: `Rumus belum valid: ${evaluated.friendlyError || evaluated.error}` };
-    }
-    return { tone: 'ok' as const, text: `Hasil: ${formatCellValue(evaluated.value, currentCellData.format)}` };
-  }, [formulaDraft, engine, currentCellData.format]);
+  // Draft checking can be expensive for long formulas. Keep it out of render and
+  // debounce independently from the committed cell values used by grading.
+  useEffect(() => {
+    if (!formulaModalOpen) return;
+    setFormulaDraftPreview({ tone: 'muted', text: 'Memeriksa rumus...' });
+    const timer = window.setTimeout(() => {
+      const raw = formulaDraft.trim();
+      if (!raw) {
+        setFormulaDraftPreview({ tone: 'muted', text: 'Belum ada isi' });
+        return;
+      }
+      if (!raw.startsWith('=')) {
+        setFormulaDraftPreview({ tone: 'muted', text: 'Disimpan sebagai teks/angka' });
+        return;
+      }
+      const evaluated = engine.withDisplayCache(() => engine.evaluateFormula(raw.slice(1)));
+      if (evaluated.error) {
+        setFormulaDraftPreview({ tone: 'error', text: `Rumus belum valid: ${evaluated.friendlyError || evaluated.error}` });
+        return;
+      }
+      setFormulaDraftPreview({ tone: 'ok', text: `Hasil: ${formatCellValue(evaluated.value, currentCellData.format)}` });
+    }, previewDebounceMs);
+    return () => window.clearTimeout(timer);
+  }, [formulaDraft, formulaModalOpen, engine, currentCellData.format, previewDebounceMs]);
 
   const formulaPreviewClass =
     formulaDraftPreview.tone === 'error'
@@ -632,19 +700,14 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
                       rowNum - 1 >= selectedRange.minRow &&
                       rowNum - 1 <= selectedRange.maxRow;
 
-                    // Evaluate cell display value
-                    let displayVal: any = cell.raw ?? '';
-                    let isError = false;
-                    let friendlyError = '';
-
-                    if (String(cell.raw ?? '').startsWith('=')) {
-                      const evaluated = engine.evaluateFormula(String(cell.raw).substring(1));
-                      displayVal = evaluated.value;
-                      if (evaluated.error) {
-                        isError = true;
-                        friendlyError = evaluated.friendlyError || evaluated.error;
-                      }
-                    }
+                    // Formula results are produced by the post-commit effect above.
+                    const evaluated = formulaDisplay?.engine === engine && formulaDisplay.windowKey === displayWindowKey
+                      ? formulaDisplay.results[addr]
+                      : undefined;
+                    const isFormula = String(cell.raw ?? '').startsWith('=');
+                    const displayVal = isFormula ? evaluated?.value ?? '' : cell.raw ?? '';
+                    const isError = Boolean(evaluated?.error);
+                    const friendlyError = evaluated?.friendlyError || evaluated?.error || '';
 
                     const formattedDisplay = formatCellValue(displayVal, cell.format);
 
@@ -749,22 +812,17 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 
       {/* Large Formula Editor Dialog */}
       {formulaModalOpen && (
-        <div
-          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4"
-          onClick={closeFormulaEditor}
+        <ModalDialog
+          labelledBy="formula-dialog-title"
+          describedBy="formula-dialog-instructions"
+          onDismiss={closeFormulaEditor}
+          panelClassName="fixed inset-x-0 bottom-0 sm:static sm:inset-auto sm:max-w-3xl max-h-[92dvh]! sm:max-h-[85vh]! rounded-t-2xl! rounded-b-none! sm:rounded-2xl! border-0! p-0! gap-0! overflow-hidden!"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Editor rumus"
-            className="w-full sm:max-w-3xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
             {/* Dialog Header */}
             <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-200 bg-slate-50 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-serif italic font-bold text-emerald-700 text-sm">fx</span>
-                <h2 className="text-sm font-semibold text-slate-800">Editor Rumus</h2>
+                <h2 id="formula-dialog-title" className="text-sm font-semibold text-slate-800">Editor Rumus</h2>
                 <span className="px-2 py-0.5 rounded-md bg-white border border-slate-300 font-mono font-bold text-[11px] text-slate-700">
                   {selectedCell}
                 </span>
@@ -795,10 +853,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
                 value={formulaDraft}
                 onChange={(e) => setFormulaDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation();
-                    closeFormulaEditor();
-                  } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     applyFormulaDraft();
                   }
@@ -813,7 +868,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
                 </p>
               </div>
 
-              <p className="text-[11px] text-slate-500">
+              <p id="formula-dialog-instructions" className="text-[11px] text-slate-500">
                 Ctrl+Enter menerapkan · Esc menutup · Perubahan hanya tersimpan setelah menekan Terapkan.
               </p>
             </div>
@@ -837,8 +892,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
                 Terapkan Rumus
               </button>
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
     </>
   );

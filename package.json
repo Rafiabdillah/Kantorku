@@ -77,7 +77,7 @@
           ]
         }
       ],
-      "icon": "public/pwa-512x512.png"
+      "icon": "dist/pwa-512x512.png"
     },
     "nsis": {
       "oneClick": true,

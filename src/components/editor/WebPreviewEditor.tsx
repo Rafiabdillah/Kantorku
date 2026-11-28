@@ -1,14 +1,34 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Smartphone, Tablet, Monitor, Code2, RefreshCw } from 'lucide-react';
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Compartment } from '@codemirror/state';
 import { html as langHtml } from '@codemirror/lang-html';
 import { css as langCss } from '@codemirror/lang-css';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { sound } from '../../services/sound';
-import { settingsRepo } from '../../features/settings/settingsRepository';
+import { useSettings } from '../../features/settings/useSettings';
+
+const PREVIEW_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+
+export function buildWebPreviewDocument(html: string, css: string): string {
+  return `<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pratinjau Web</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fff; color: #1e293b; padding: 12px; }
+      ${css}
+    </style>
+  </head>
+  <body>${html}</body>
+</html>`;
+}
 
 interface WebPreviewEditorProps {
   html: string;
@@ -29,10 +49,22 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
   const [viewport, setViewport] = useState<'mobile' | 'tablet' | 'desktop'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'desktop'
   );
-  const [previewKey, setPreviewKey] = useState<number>(0);
+  const [previewKey, setPreviewKey] = useState(0);
+  const [previewSource, setPreviewSource] = useState(() => buildWebPreviewDocument(html, css));
+  const { settings } = useSettings();
+  const previewDebounceMs = Math.max(0, Number(settings.code_preview_debounce) || 300);
+  const codeTabSize = Number(settings.code_tab_size) === 4 ? 4 : 2;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const tabSizeCompartment = useRef(new Compartment()).current;
+  const latestSourceRef = useRef({ html, css });
+  const onHtmlChangeRef = useRef(onHtmlChange);
+  const onCssChangeRef = useRef(onCssChange);
+  const previewTimerRef = useRef<number | null>(null);
+  latestSourceRef.current = { html, css };
+  onHtmlChangeRef.current = onHtmlChange;
+  onCssChangeRef.current = onCssChange;
 
   // Initialize or reconfigure CodeMirror 6 when tab switches
   useEffect(() => {
@@ -51,14 +83,16 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
         sound.playTyping();
         const content = update.state.doc.toString();
         if (activeTab === 'html') {
-          onHtmlChange(content);
+          latestSourceRef.current = { ...latestSourceRef.current, html: content };
+          onHtmlChangeRef.current(content);
         } else {
-          onCssChange(content);
+          latestSourceRef.current = { ...latestSourceRef.current, css: content };
+          onCssChangeRef.current(content);
         }
       }
     });
 
-    const tabSize = settingsRepo.get('code_tab_size', 2);
+    const tabSize = codeTabSize;
 
     const state = EditorState.create({
       doc: currentDoc,
@@ -68,7 +102,7 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
         oneDark,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': `Editor kode ${activeTab.toUpperCase()}` }),
-        EditorState.tabSize.of(tabSize),
+        tabSizeCompartment.of(EditorState.tabSize.of(tabSize)),
         keymap.of([indentWithTab, ...defaultKeymap]),
         updateListener,
         EditorView.theme({
@@ -120,25 +154,22 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
     }
   }, [html, css, activeTab]);
 
-  const combinedSrcDoc = useMemo(() => {
-    return `
-      <!DOCTYPE html>
-      <html lang="id">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <style>
-            * { box-sizing: border-box; }
-            body { margin: 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fff; color: #1e293b; padding: 12px; }
-            ${css}
-          </style>
-        </head>
-        <body>
-          ${html}
-        </body>
-      </html>
-    `;
-  }, [html, css]);
+  useEffect(() => {
+    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = window.setTimeout(() => {
+      setPreviewSource(buildWebPreviewDocument(html, css));
+      previewTimerRef.current = null;
+    }, previewDebounceMs);
+    return () => {
+      if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    };
+  }, [html, css, previewDebounceMs]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: tabSizeCompartment.reconfigure(EditorState.tabSize.of(codeTabSize)),
+    });
+  }, [codeTabSize, tabSizeCompartment]);
 
   const viewportWidthMap = {
     mobile: 'max-w-[360px]',
@@ -148,7 +179,10 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
 
   const handleRefreshPreview = () => {
     sound.playClick();
-    setPreviewKey((prev) => prev + 1);
+    if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+    const latest = latestSourceRef.current;
+    setPreviewSource(buildWebPreviewDocument(latest.html, latest.css));
+    setPreviewKey((previous) => previous + 1);
   };
 
   return (
@@ -270,7 +304,7 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
             <iframe
               key={previewKey}
               sandbox="allow-scripts"
-              srcDoc={combinedSrcDoc}
+              srcDoc={previewSource}
               title="Web Sandbox Preview"
               className="w-full flex-1 border-0 bg-white"
             />

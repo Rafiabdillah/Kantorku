@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { useGameStore } from '../../store/useGameStore';
+import React, { useState, useEffect, useRef } from 'react';
+import { useGameStore, SPEED_ATTACK_DAILY_REWARD_CAP } from '../../store/useGameStore';
+import { SpeedAttackReward } from '../../types';
 import { PLACEMENT_QUESTIONS } from '../../content/placementQuestions';
 import { sound } from '../../services/sound';
 import confetti from 'canvas-confetti';
 import { Zap, Clock, Trophy, RotateCcw, ArrowLeft, Flame } from 'lucide-react';
 
 export const SpeedAttackView: React.FC = () => {
-  const { setView, addCoins, addXp } = useGameStore();
+  const { setView, claimSpeedAttackReward } = useGameStore();
 
   const [gameState, setGameState] = useState<'idle' | 'playing' | 'gameover'>('idle');
   const [timeLeft, setTimeLeft] = useState<number>(45);
@@ -14,28 +15,34 @@ export const SpeedAttackView: React.FC = () => {
   const [combo, setCombo] = useState<number>(0);
   const [highestCombo, setHighestCombo] = useState<number>(0);
   const [currentQIndex, setCurrentQIndex] = useState<number>(0);
+  const [reward, setReward] = useState<SpeedAttackReward | null>(null);
+  const rewardSettled = useRef(false);
 
   const questions = PLACEMENT_QUESTIONS;
   const currentQ = questions[currentQIndex % questions.length];
 
   useEffect(() => {
-    let timer: any = null;
-    if (gameState === 'playing' && timeLeft > 0) {
-      timer = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (gameState === 'playing' && timeLeft === 0) {
+    if (gameState !== 'playing') return;
+    if (timeLeft === 0) {
+      if (rewardSettled.current) return;
+      rewardSettled.current = true;
+      setReward(claimSpeedAttackReward(score));
       setGameState('gameover');
       sound.playSuccess();
       confetti({ particleCount: 80, spread: 60 });
-      addCoins(Math.round(score / 5));
-      addXp(Math.round(score / 2));
+      return;
     }
+
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
     return () => clearInterval(timer);
-  }, [gameState, timeLeft, score]);
+  }, [gameState, timeLeft, score, claimSpeedAttackReward]);
 
   const handleStart = () => {
     sound.playClick();
+    rewardSettled.current = false;
+    setReward(null);
     setTimeLeft(45);
     setScore(0);
     setCombo(0);
@@ -104,7 +111,10 @@ export const SpeedAttackView: React.FC = () => {
           </div>
           <h2 className="text-xl font-extrabold text-slate-900">45 Detik Melawan Waktu!</h2>
           <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-            Jawab soal kantor secepat dan setepat mungkin. Setiap jawaban beruntun akan memicu Combo Multiplier hingga 5x lipat skor!
+            Jawab soal kantor secepat dan setepat mungkin. Combo hingga 5x lipat mengubah skor latihan.
+          </p>
+          <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+            Hadiah maksimal +{SPEED_ATTACK_DAILY_REWARD_CAP.xp} XP dan +{SPEED_ATTACK_DAILY_REWARD_CAP.coins} koin per hari, hanya bisa diklaim sekali. Replay berikutnya tetap bisa untuk latihan tanpa hadiah.
           </p>
           <button
             type="button"
@@ -153,7 +163,13 @@ export const SpeedAttackView: React.FC = () => {
           </div>
 
           <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-600">
-            Hadiah Diperoleh: +{Math.round(score / 5)} Koin & +{Math.round(score / 2)} XP
+            {reward?.granted ? (
+              <>Hadiah Diperoleh: +{reward.xp} XP & +{reward.coins} Koin</>
+            ) : score > 0 ? (
+              'Hadiah Mode Kilat hari ini sudah diklaim. Main lagi untuk melatih kecepatan tanpa XP/koin tambahan.'
+            ) : (
+              'Belum ada jawaban benar, jadi tidak ada hadiah XP/koin.'
+            )}
           </div>
 
           <div className="flex gap-3 justify-center">

@@ -4,7 +4,9 @@
  * KantorKu v2.0 - Learning Repository & Progress Service
  */
 
+import { z } from 'zod';
 import {
+  LearningPathSchema,
   UserLearningState,
   UserNote,
   LessonProgress,
@@ -14,54 +16,176 @@ import {
   Lesson,
 } from './types';
 import { ALL_LESSONS, LEARNING_PATHS, getLessonById } from '../../content/lessons';
-import { PlayerProfile, ErrorLogItem } from '../../types';
+import { PlayerProfile, ErrorLogItem, SkillReviewState } from '../../types';
+import { currentSkillReadiness, useGameStore } from '../../store/useGameStore';
 
-const STORAGE_KEY = 'kantorku_learning_progress_v2';
+const LEGACY_STORAGE_KEY = 'kantorku_learning_progress_v2';
+const STORAGE_KEY_PREFIX = 'kantorku_learning_progress_v3:';
+const LEGACY_TIMESTAMP = '1970-01-01T00:00:00.000Z';
 
-const DEFAULT_STATE: UserLearningState = {
-  progress: {},
-  notes: [],
-  bookmarkedLessonIds: [],
-  preferredMode: 'lengkap',
-  fontSize: 'base',
-  voiceRate: 1.0,
-  showCharacterIntros: true,
-  customPaths: [],
-};
+const lessonProgressSchema = z.object({
+  lessonId: z.string().min(1).max(128),
+  completed: z.boolean().default(false),
+  completedSteps: z.array(z.number().int().nonnegative()).max(10_000).default([]),
+  currentStepIndex: z.number().int().nonnegative().default(0),
+  lastAccessed: z.string().min(1).max(128).default(LEGACY_TIMESTAMP),
+  quizScore: z.number().finite().min(0).max(100).optional(),
+  favorite: z.boolean().optional(),
+});
 
-class LearningRepository {
-  private state: UserLearningState = DEFAULT_STATE;
+const noteSchema = z.object({
+  id: z.string().min(1).max(128),
+  lessonId: z.string().min(1).max(128),
+  stepIndex: z.number().int().nonnegative(),
+  highlightText: z.string().max(10_000).optional(),
+  noteText: z.string().max(100_000),
+  createdAt: z.string().min(1).max(128).default(LEGACY_TIMESTAMP),
+  updatedAt: z.string().min(1).max(128).default(LEGACY_TIMESTAMP),
+});
+
+function createDefaultState(): UserLearningState {
+  return {
+    progress: {},
+    notes: [],
+    bookmarkedLessonIds: [],
+    preferredMode: 'lengkap',
+    fontSize: 'base',
+    voiceRate: 1.0,
+    showCharacterIntros: true,
+    customPaths: [],
+  };
+}
+
+function parseState(raw: string | null): UserLearningState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const defaults = createDefaultState();
+    const progress: UserLearningState['progress'] = {};
+    if (parsed.progress && typeof parsed.progress === 'object' && !Array.isArray(parsed.progress)) {
+      for (const [lessonId, value] of Object.entries(parsed.progress)) {
+        if (['__proto__', 'prototype', 'constructor'].includes(lessonId)) continue;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const entry = value as Record<string, unknown>;
+        const checked = lessonProgressSchema.safeParse({ ...entry, lessonId: entry.lessonId ?? lessonId });
+        if (checked.success && checked.data.lessonId === lessonId) progress[lessonId] = checked.data;
+      }
+    }
+    const notes = Array.isArray(parsed.notes)
+      ? parsed.notes.flatMap((value) => {
+        const checked = noteSchema.safeParse(value);
+        return checked.success ? [checked.data] : [];
+      })
+      : defaults.notes;
+    const customPaths = Array.isArray(parsed.customPaths)
+      ? parsed.customPaths.slice(0, 1000).flatMap((value) => {
+        const checked = LearningPathSchema.safeParse(value);
+        return checked.success ? [checked.data] : [];
+      })
+      : defaults.customPaths;
+    return {
+      progress,
+      notes,
+      bookmarkedLessonIds: Array.isArray(parsed.bookmarkedLessonIds)
+        ? [...new Set(parsed.bookmarkedLessonIds.filter((id): id is string =>
+          typeof id === 'string' && id.length > 0 && id.length <= 128
+        ))]
+        : defaults.bookmarkedLessonIds,
+      preferredMode: ['cepat', 'lengkap', 'mandiri'].includes(String(parsed.preferredMode))
+        ? parsed.preferredMode as LearningMode
+        : defaults.preferredMode,
+      fontSize: ['sm', 'base', 'lg', 'xl'].includes(String(parsed.fontSize))
+        ? parsed.fontSize as FontSizeSetting
+        : defaults.fontSize,
+      voiceRate: typeof parsed.voiceRate === 'number' && Number.isFinite(parsed.voiceRate)
+        ? Math.max(0.75, Math.min(1.5, parsed.voiceRate))
+        : defaults.voiceRate,
+      showCharacterIntros: typeof parsed.showCharacterIntros === 'boolean'
+        ? parsed.showCharacterIntros
+        : defaults.showCharacterIntros,
+      customPaths,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class LearningRepository {
+  private state: UserLearningState = createDefaultState();
   private listeners: Set<() => void> = new Set();
 
-  constructor() {
+  constructor(private profileId: string = useGameStore.getState().activeProfileId) {
     this.load();
   }
 
+  private get storageKey(): string {
+    return `${STORAGE_KEY_PREFIX}${this.profileId}`;
+  }
+
   private load(): void {
+    if (typeof localStorage === 'undefined') return;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        this.state = {
-          ...DEFAULT_STATE,
-          ...parsed,
-          progress: parsed.progress || {},
-          notes: parsed.notes || [],
-          bookmarkedLessonIds: parsed.bookmarkedLessonIds || [],
-          customPaths: parsed.customPaths || [],
-        };
+      const scopedRaw = localStorage.getItem(this.storageKey);
+      const scoped = parseState(scopedRaw);
+      if (scoped) {
+        this.state = scoped;
+        return;
+      }
+      if (!scopedRaw) {
+        const migrated = parseState(localStorage.getItem(LEGACY_STORAGE_KEY));
+        if (migrated) {
+          localStorage.setItem(this.storageKey, JSON.stringify(migrated));
+          localStorage.removeItem(LEGACY_STORAGE_KEY);
+          this.state = migrated;
+          return;
+        }
       }
     } catch {
-      this.state = DEFAULT_STATE;
+      // Storage quota or iframe security fallback
     }
+    this.state = createDefaultState();
   }
 
   private save(): void {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      localStorage.setItem(this.storageKey, JSON.stringify(this.state));
     } catch {
       // Storage quota or iframe security fallback
     }
+    this.notify();
+  }
+
+  public setProfile(profileId: string): void {
+    if (profileId === this.profileId) return;
+    this.profileId = profileId;
+    this.load();
+    this.notify();
+  }
+
+  public clearProfile(profileId: string): void {
+    try {
+      localStorage.removeItem(`${STORAGE_KEY_PREFIX}${profileId}`);
+    } catch {
+      // Storage may be unavailable in a restricted browser context.
+    }
+    if (profileId === this.profileId) {
+      this.state = createDefaultState();
+      this.notify();
+    }
+  }
+
+  public clearAllProfiles(): void {
+    try {
+      const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+      for (const key of keys) {
+        if (key?.startsWith(STORAGE_KEY_PREFIX)) localStorage.removeItem(key);
+      }
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Storage may be unavailable in a restricted browser context.
+    }
+    this.state = createDefaultState();
     this.notify();
   }
 
@@ -110,18 +234,39 @@ class LearningRepository {
     this.save();
   }
 
-  public completeLesson(lessonId: string, quizScore = 100): { newlyCompleted: boolean } {
+  public completeLesson(lessonId: string, quizScore?: number): { newlyCompleted: boolean } {
     const prev = this.getLessonProgress(lessonId);
     const wasCompleted = prev.completed;
+    const measuredScore =
+      quizScore === undefined || !Number.isFinite(quizScore)
+        ? undefined
+        : Math.max(0, Math.min(100, Math.round(quizScore)));
 
     this.state.progress[lessonId] = {
       ...prev,
       completed: true,
-      quizScore,
+      quizScore: measuredScore ?? prev.quizScore,
       lastAccessed: new Date().toISOString(),
     };
     this.save();
     return { newlyCompleted: !wasCompleted };
+  }
+
+  public getDueLessonReviews(
+    profile: Pick<PlayerProfile, 'reviewBySkillId'>,
+    now = new Date()
+  ): { review: SkillReviewState; lesson?: Lesson; readiness: number; overdueDays: number }[] {
+    return Object.values(profile.reviewBySkillId ?? {})
+      .filter((review) => Number.isFinite(Date.parse(review.dueAt)) && Date.parse(review.dueAt) <= now.getTime())
+      .map((review) => ({
+        review,
+        lesson:
+          getLessonById(review.sourceId) ??
+          ALL_LESSONS.find((lesson) => lesson.skillId === review.skillId),
+        readiness: currentSkillReadiness(review, now),
+        overdueDays: Math.max(0, Math.ceil((now.getTime() - Date.parse(review.dueAt)) / 86400000)),
+      }))
+      .sort((a, b) => Date.parse(a.review.dueAt) - Date.parse(b.review.dueAt));
   }
 
   public saveReadingPosition(lessonId: string, stepIndex: number): void {
@@ -290,3 +435,18 @@ class LearningRepository {
 }
 
 export const learningRepo = new LearningRepository();
+
+if (typeof window !== 'undefined') {
+  const syncLearningProfile = () => learningRepo.setProfile(useGameStore.getState().activeProfileId);
+  window.addEventListener('kantorku:profile-changed', (event) => {
+    const detail = (event as CustomEvent<{ profileId?: string; deletedProfileId?: string }>).detail;
+    if (detail?.deletedProfileId) learningRepo.clearProfile(detail.deletedProfileId);
+    if (detail?.profileId) learningRepo.setProfile(detail.profileId);
+  });
+  window.addEventListener('kantorku:reset-progress', () => {
+    learningRepo.clearProfile(useGameStore.getState().activeProfileId);
+  });
+  window.addEventListener('kantorku:full-wipe', () => {
+    learningRepo.clearAllProfiles();
+  });
+}

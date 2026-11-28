@@ -2,6 +2,9 @@ export type ModuleType = 'excel' | 'word' | 'coding' | 'web';
 
 export type TierLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
+/** Tier yang boleh diberikan oleh onboarding/tes penempatan, sebelum pemain berprogres. */
+export type InitialTierLevel = 1 | 2;
+
 export type DocumentScale = 'mikro' | 'kecil' | 'menengah' | 'korporat' | 'akademik';
 
 export interface TierInfo {
@@ -100,6 +103,9 @@ export interface ExcelCheck {
   objective: number;
   expected: string | number;
   formulaIncludes?: string[];
+  requiredPrecedents?: string[];
+  mutation?: { cell: string; delta: number; expected: string | number };
+  format?: CellData['format'];
   message: string;
 }
 
@@ -339,6 +345,58 @@ export interface CosmeticItem {
   unlocked: boolean;
 }
 
+export interface SpeedAttackReward {
+  granted: boolean;
+  xp: number;
+  coins: number;
+}
+
+export interface CaseWorkState {
+  sheet: SheetGrid;
+  code: string;
+  word: string;
+  html: string;
+  css: string;
+  clarificationAnswers: Record<string, string>;
+  handoverNote: string;
+  startedAt: number;
+  deadlineAt: number;
+  acceptedScopeChanges: string[];
+  completedAt?: number;
+}
+
+export interface SkillReviewState {
+  skillId: string;
+  sourceId: string;
+  score: number;
+  readiness: number;
+  attempts: number;
+  lapses: number;
+  intervalDays: number;
+  lastAttemptAt: string;
+  dueAt: string;
+  variantIndex: number;
+}
+
+export interface ExamRecord {
+  id: string;
+  tier: TierLevel;
+  track: ModuleType;
+  practicalCaseId: string;
+  practicalPassed: boolean;
+  theoryScore?: number;
+  passed: boolean;
+  attemptedAt: string;
+  passedAt?: string;
+  certificateId?: string;
+}
+
+export interface PendingExam {
+  tier: TierLevel;
+  track: ModuleType;
+  caseId: string;
+}
+
 export interface PlayerProfile {
   name: string;
   avatar: string;
@@ -371,8 +429,11 @@ export interface PlayerProfile {
   domainMastery?: Record<string, number>; // DomainId -> 0-100
   skillMastery?: Record<string, number>; // skillId -> 0-100
   targetRoleId?: string;
-  /** Hadiah sekali-klaim: kunci -> tanggal klaim (YYYY-MM-DD, zona waktu lokal). Mencegah XP bisa diulang. */
+  /** Hadiah sekali-klaim: kunci -> tanggal klaim (YYYY-MM-DD, zona waktu lokal). Juga menyimpan klaim dan batas hadiah harian Mode Kilat. */
   xpClaims?: Record<string, string>;
   /** Jalur yang dipilih pemain saat onboarding. Kosong berarti "semua jalur", tidak ada rekomendasi khusus. */
   focusModule?: ModuleType;
+  reviewBySkillId?: Record<string, SkillReviewState>;
+  examRecords?: ExamRecord[];
+  completedCaseIds?: string[];
 }

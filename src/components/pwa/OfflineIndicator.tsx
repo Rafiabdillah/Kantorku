@@ -19,7 +19,7 @@ export const OfflineIndicator: React.FC = () => {
       <div>
         <div>Mode Offline Aktif</div>
         <div className="text-[11px] font-normal text-amber-100">
-          Semua materi, editor, dan data tersimpan lokal tetap dapat diakses tanpa koneksi internet.
+          Materi dan editor yang sudah tersimpan dapat diakses. Tautan serta unduhan eksternal masih memerlukan internet.
         </div>
       </div>
     </div>

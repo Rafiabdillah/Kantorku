@@ -3,22 +3,57 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
+      - name: Validate release tag against package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const packageVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
+          if (process.env.GITHUB_REF_NAME !== `v${packageVersion}`) {
+            throw new Error(`Tag ${process.env.GITHUB_REF_NAME} must equal v${packageVersion}`);
+          }
+          NODE
       - run: npm ci
       - run: npm run lint
       - run: npm test
       - run: npm run skills:audit
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - name: Configure Playwright without server reuse
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          const configUrl = pathToFileURL(resolve('playwright.config.ts')).href;
+          writeFileSync(`${process.env.RUNNER_TEMP}/playwright.ci.config.ts`, `
+            import base from ${JSON.stringify(configUrl)};
+            export default {
+              ...base,
+              testDir: ${JSON.stringify(resolve('tests/e2e'))},
+              outputDir: ${JSON.stringify(resolve(process.env.RUNNER_TEMP, 'playwright-results'))},
+              webServer: { ...base.webServer, cwd: ${JSON.stringify(process.cwd())}, reuseExistingServer: false },
+            };
+          `);
+          NODE
+      - run: npm run test:e2e -- --config="$RUNNER_TEMP/playwright.ci.config.ts"

@@ -4,6 +4,7 @@ import {
   useGameStore,
   initialProfile,
   grantXp,
+  type MissionResultContext,
   dayDiff,
   localDateKey,
 } from '../store/useGameStore';
@@ -33,6 +34,7 @@ test('recordMissionSuccess: first clear gives full reward and promotes tier', ()
   const lvl = LEVELS[0];
   reset({ xp: 500 - lvl.xpReward + 1 > 0 ? 500 - lvl.xpReward : 0 });
   const r = useGameStore.getState().recordMissionSuccess(lvl.id, 3, lvl.xpReward, lvl.coinReward);
+  assert.ok(r);
   assert.equal(r.firstClear, true);
   assert.equal(r.xp, lvl.xpReward);
   assert.equal(useGameStore.getState().profile.xp, Math.max(0, 500 - lvl.xpReward) + lvl.xpReward);
@@ -43,6 +45,7 @@ test('recordMissionSuccess: tier rises when mission XP crosses the threshold', (
   const lvl = LEVELS[0];
   reset({ xp: 499 });
   const r = useGameStore.getState().recordMissionSuccess(lvl.id, 3, Math.max(1, lvl.xpReward), 0);
+  assert.ok(r);
   assert.equal(r.tierUp, 2);
   assert.equal(useGameStore.getState().profile.currentTier, 2);
 });
@@ -54,12 +57,49 @@ test('recordMissionSuccess: resubmitting cannot farm XP; only extra stars give a
   st.recordMissionSuccess(lvl.id, 1, 100, 40);
   const afterFirst = useGameStore.getState().profile;
   const again = useGameStore.getState().recordMissionSuccess(lvl.id, 1, 100, 40);
+  assert.ok(again);
   assert.equal(again.xp, 0);
   assert.equal(again.coins, 0);
   assert.equal(useGameStore.getState().profile.xp, afterFirst.xp);
   const better = useGameStore.getState().recordMissionSuccess(lvl.id, 3, 100, 40);
+  assert.ok(better);
   assert.equal(better.xp, 50); // 25% x 2 bintang baru
   assert.equal(useGameStore.getState().profile.levelStars[lvl.id], 3);
+});
+
+test('stale mission results cannot change rewards, failures, or the error notebook', () => {
+  const lvl = LEVELS[0];
+  const context: MissionResultContext = {
+    profileId: useGameStore.getState().activeProfileId,
+    levelId: lvl.id,
+    code: 'submitted code',
+  };
+
+  for (const change of ['code', 'mission', 'profile'] as const) {
+    reset({ xp: 100, coins: 50 });
+    useGameStore.setState({ activeLevelId: lvl.id, activeCode: context.code, missionFailCount: 2 });
+    const before = useGameStore.getState();
+    if (change === 'code') useGameStore.setState({ activeCode: 'edited after submit' });
+    if (change === 'mission') useGameStore.setState({ activeLevelId: LEVELS[1].id });
+    if (change === 'profile') useGameStore.setState({ activeProfileId: 'other-profile' });
+
+    assert.equal(useGameStore.getState().recordMissionSuccess(lvl.id, 3, 100, 40, context), null);
+    useGameStore.getState().recordMissionFail('Hasil basi', context);
+    const after = useGameStore.getState();
+    assert.deepEqual(after.profile, before.profile, change);
+    assert.equal(after.missionFailCount, before.missionFailCount, change);
+    assert.deepEqual(after.errorNotebook, before.errorNotebook, change);
+  }
+});
+
+test('mission results reject unknown level IDs without defaulting to Excel', () => {
+  reset();
+  useGameStore.setState({ activeLevelId: null, missionFailCount: 0 });
+  const before = useGameStore.getState().profile;
+  assert.equal(useGameStore.getState().recordMissionSuccess('not-a-real-level', 3, 100, 40), null);
+  useGameStore.getState().recordMissionFail('Tidak valid');
+  assert.deepEqual(useGameStore.getState().profile, before);
+  assert.equal(useGameStore.getState().missionFailCount, 0);
 });
 
 test('awardOnce: grants a key only once', () => {
@@ -74,7 +114,7 @@ test('awardOnce: grants a key only once', () => {
 
 test('addXp: lesson bonus promotes tier too', () => {
   reset({ xp: 480 });
-  useGameStore.getState().recordLessonStreak();
+  useGameStore.getState().recordLessonStreak('lesson-test-1');
   assert.equal(useGameStore.getState().profile.currentTier, 2);
 });
 

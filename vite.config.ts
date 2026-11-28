@@ -6,6 +6,26 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const appVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
+// The coding engine deliberately evaluates student code in a Blob worker, and
+// the web editor renders user-authored inline scripts in a sandboxed srcDoc
+// iframe. Keep those two execution paths working while blocking remote code.
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "frame-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  // Vite's development websocket is same-origin; production needs no remote API.
+  "connect-src 'self'",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
 export default defineConfig(() => {
   const base = process.env.VITE_BASE_PATH || '/';
   return {
@@ -16,14 +36,36 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'kantorku-content-security-policy',
+        apply: 'build',
+        transformIndexHtml: {
+          order: 'pre',
+          handler() {
+            return [{
+              tag: 'meta',
+              attrs: {
+                'http-equiv': 'Content-Security-Policy',
+                content: contentSecurityPolicy,
+              },
+              injectTo: 'head',
+            }];
+          },
+        },
+      },
       VitePWA({
-        registerType: 'autoUpdate',
-        injectRegister: 'auto',
+        // A waiting worker is surfaced by PWAUpdatePrompt. It may only call
+        // skipWaiting after the user explicitly accepts the update.
+        registerType: 'prompt',
+        injectRegister: false,
         manifest: false,
         scope: base,
         workbox: {
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2,wasm,webmanifest}'],
           navigateFallback: 'index.html',
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: false,
         },
       }),
     ],

@@ -1,3 +1,67 @@
 import { CaseFile } from '../../../types';
 import { D17_LEGAL_DISCLAIMER } from './constants';
-export const D17_CASES:CaseFile[]=[{id:'case-d17-01',code:'D17-C1',title:'Tinjauan Kepatuhan Klaim dan Aset Digital',industry:'UMKM Produk Digital dan Konsumen',tier:3,scale:'menengah',businessFunction:'Kepatuhan bisnis',module:'word',modules:['word'],channel:'email',deadlineHours:4,estimatedMinutes:30,tags:['kepatuhan','perlindungan-konsumen','hak-cipta','kontrak'],stakeholders:[{nama:'Bu Nia',peran:'Pemilik Usaha',kepentingan:'Menghindari klaim menyesatkan dan penggunaan aset tanpa izin',gayaBicara:'praktis, meminta penjelasan terstruktur'}],clientName:'Studio Usaha Nia',character:'sari',requires:['advanced-quiz-engine'],summary:`${D17_LEGAL_DISCLAIMER} Pelajari klaim promosi, dokumen kerja, dan lisensi aset. Tidak ada templat kontrak yang diklaim pasti sah.`,attachments:[{type:'teks-pdf',name:'catatan-materi-kepatuhan.pdf',description:'Catatan umum dari UU Perlindungan Konsumen, KUHPerdata, dan UU Hak Cipta.'}],deliverables:[{name:'Daftar tindakan kepatuhan',module:'word',specification:'Daftar bukti klaim, lisensi, pertanyaan profesi hukum, dan jalur eskalasi.',requiredElements:['Disclaimer pada setiap layar/dokumen','Sumber pasal','Dokumentasi lisensi','Jalur konsultasi profesional']}],timeline:[{hour:1,event:'Memeriksa klaim promosi dan bukti.'},{hour:2,event:'Memetakan dokumen kontrak dan pertanyaan profesional.'},{hour:4,event:'Menyusun daftar aset dan bukti lisensi.'}],emails:[{from:'Nia <nia@studio.id>',subject:'Kekhawatiran klaim dan aset kampanye',timestamp:'09:00',body:`${D17_LEGAL_DISCLAIMER} Tim kami membutuhkan daftar pemeriksaan. Tidak usah membuat dokumen kontrak yang mengaku sah.`}],chats:[{sender:'Nia',role:'Pemilik Usaha',time:'09:30',message:'Pastikan setiap rekomendasi disertai disclaimer dan sumber yang dapat diperiksa.'}],clarifyingQuestions:[{id:'d17-q1',question:'Apa tindakan pertama untuk klaim promosi tanpa bukti?',options:[{id:'a',text:'Jangan mempublikasikan sebelum bukti diperiksa',isOptimal:true,bossResponse:'Benar. Klaim harus didukung bukti yang memadai.'},{id:'b',text:'Langsung memasang klaim besar di iklan',isOptimal:false,bossResponse:'Berisiko karena informasi belum diverifikasi.'}]}],initialData:{word:'Catatan kepatuhan:'},referenceSolutions:['Tinjauan klaim berdasarkan bukti','Daftar pertanyaan kontrak untuk advokat','Arsip lisensi aset digital','Disclaimer pada seluruh materi'],reputationReward:12,xpReward:100,coinsReward:30,mentorDebrief:{keyTakeaway:'Kepatuhan dimulai dari bukti dan sumber yang dapat diverifikasi.',pitfallAvoided:'Mengubah materi pendidikan menjadi nasihat hukum atau kontrak yang mengaku sah.',industryContext:'UMKM tetap perlu konsultasi profesional untuk keputusan spesifik.'}}];
+
+export const D17_CASES: CaseFile[] = [{
+  id: 'case-d17-01',
+  code: 'D17-C1',
+  title: 'Tinjauan Kepatuhan Klaim dan Aset Digital',
+  industry: 'UMKM Produk Digital dan Konsumen',
+  tier: 3,
+  scale: 'menengah',
+  businessFunction: 'Kepatuhan bisnis',
+  module: 'word',
+  modules: ['word'],
+  channel: 'email',
+  deadlineHours: 4,
+  estimatedMinutes: 30,
+  tags: ['kepatuhan', 'perlindungan-konsumen', 'hak-cipta', 'kontrak'],
+  stakeholders: [{ nama: 'Bu Nia', peran: 'Pemilik Usaha', kepentingan: 'Menghindari klaim menyesatkan dan penggunaan aset tanpa izin', gayaBicara: 'praktis, meminta penjelasan terstruktur' }],
+  clientName: 'Studio Usaha Nia',
+  character: 'sari',
+  requires: ['advanced-quiz-engine'],
+  summary: `${D17_LEGAL_DISCLAIMER} Pelajari klaim promosi, dokumen kerja, dan lisensi aset. Tidak ada templat kontrak yang diklaim pasti sah.`,
+  attachments: [{ type: 'teks-pdf', name: 'catatan-materi-kepatuhan.pdf', description: 'Catatan umum dari UU Perlindungan Konsumen, KUHPerdata, dan UU Hak Cipta.' }],
+  deliverables: [{
+    name: 'Daftar Tindakan Kepatuhan',
+    module: 'word',
+    specification: 'Laporan berisi matriks bukti klaim, daftar lisensi aset, pertanyaan untuk advokat, dan jalur eskalasi.',
+    requiredElements: ['Disclaimer pada setiap layar/dokumen', 'Sumber pasal', 'Dokumentasi lisensi', 'Jalur konsultasi profesional'],
+  }],
+  timeline: [
+    { hour: 1, event: 'Memeriksa klaim promosi dan bukti.' },
+    { hour: 2, event: 'Memetakan dokumen kontrak dan pertanyaan profesional.' },
+    { hour: 4, event: 'Menyusun daftar aset dan bukti lisensi.' },
+  ],
+  emails: [{ from: 'Nia <nia@studio.id>', subject: 'Kekhawatiran klaim dan aset kampanye', timestamp: '09:00', body: `${D17_LEGAL_DISCLAIMER} Tim kami membutuhkan daftar pemeriksaan. Tidak usah membuat dokumen kontrak yang mengaku sah.` }],
+  chats: [{ sender: 'Nia', role: 'Pemilik Usaha', time: '09:30', message: 'Pastikan setiap rekomendasi disertai disclaimer dan sumber yang dapat diperiksa.' }],
+  clarifyingQuestions: [{ id: 'd17-q1', question: 'Apa tindakan pertama untuk klaim promosi tanpa bukti?', options: [
+    { id: 'a', text: 'Jangan mempublikasikan sebelum bukti diperiksa', isOptimal: true, bossResponse: 'Benar. Klaim harus didukung bukti yang memadai.' },
+    { id: 'b', text: 'Langsung memasang klaim besar di iklan', isOptimal: false, bossResponse: 'Berisiko karena informasi belum diverifikasi.' },
+  ] }],
+  initialData: { word: 'Catatan kepatuhan:' },
+  wordRequirements: {
+    scale: 'menengah',
+    minWords: 200,
+    requiredKeywords: ['klaim promosi', 'bukti klaim', 'lisensi aset digital', 'UU Perlindungan Konsumen', 'hak cipta', 'advokat berlisensi', 'eskalasi'],
+    requireH1: true,
+    requireH2: true,
+    requireTable: true,
+    minTableRows: 9,
+    requireList: true,
+    requireBold: true,
+    requireFootnote: true,
+  },
+  checkSolution: {
+    word: `<h1>Tinjauan Kepatuhan Klaim Promosi dan Aset Digital</h1><p><strong>${D17_LEGAL_DISCLAIMER}</strong> Laporan ini merupakan daftar pemeriksaan internal untuk membantu Studio Usaha Nia menyusun pertanyaan dan mengumpulkan bukti sebelum materi dipublikasikan.</p><h2>Matriks Bukti Klaim Promosi</h2><p>Setiap klaim promosi harus memiliki bukti klaim yang dapat ditelusuri sebelum tampil pada situs, media sosial, atau kemasan. Pemasaran tidak boleh menyimpulkan bahwa produk menyembuhkan penyakit hanya berdasarkan testimoni. Ketentuan diskon, stok, dan masa berlaku harus ditulis dekat dengan penawaran agar konsumen memperoleh informasi yang jelas.</p><table><caption>Tabel 1. Pemeriksaan materi promosi</caption><thead><tr><th>Materi atau Klaim</th><th>Bukti yang Tersedia</th><th>Status</th><th>Tindakan Sebelum Publikasi</th></tr></thead><tbody><tr><td>Produk herbal membantu tidur lebih nyenyak</td><td>Testimoni pelanggan tanpa kajian klinis</td><td>Tahan publikasi</td><td>Hapus klaim atau minta bukti ilmiah yang relevan</td></tr><tr><td>Diskon 50% hanya hari ini</td><td>Draf kalender promo dan kuota belum final</td><td>Perlu dilengkapi</td><td>Cantumkan tanggal, kuota, dan syarat diskon</td></tr><tr><td>Kemasan ramah lingkungan</td><td>Spesifikasi bahan tanpa metode pembandingan</td><td>Perlu klarifikasi</td><td>Uraikan komponen dan batas klaim secara spesifik</td></tr><tr><td>Gambar produk sesuai aslinya</td><td>Foto hasil edit warna belum ditinjau</td><td>Perlu koreksi</td><td>Gunakan foto final dan hindari detail yang menyesatkan</td></tr></tbody></table><p>Pemeriksaan ini mengacu secara umum pada UU Perlindungan Konsumen, terutama kewajiban memberikan informasi yang benar dan transparan.<sup>1</sup> Pemasaran bertanggung jawab menyimpan versi materi, tanggal persetujuan, serta bukti pendukung setiap klaim yang ditayangkan.</p><h2>Dokumentasi Lisensi Aset Digital</h2><p>Lisensi aset digital diperiksa berdasarkan pihak pemberi lisensi, ruang lingkup penggunaan, jangka waktu, dan batas modifikasi. Pembelian paket desain tidak otomatis memberikan hak untuk menjual kembali template. Arsip harus memuat invoice, tautan lisensi, tangkapan ketentuan, dan nama berkas yang digunakan.</p><table><caption>Tabel 2. Register lisensi aset</caption><thead><tr><th>Aset</th><th>Sumber</th><th>Bukti Lisensi</th><th>Batas Penggunaan</th></tr></thead><tbody><tr><td>Font untuk kemasan</td><td>Penyedia font resmi</td><td>Invoice dan lisensi komersial</td><td>Maksimal lima produk cetak</td></tr><tr><td>Ilustrasi botani</td><td>Koleksi desain berbayar</td><td>Sertifikat lisensi dan ID pembelian</td><td>Tanpa redistribusi berkas sumber</td></tr><tr><td>Foto produk</td><td>Fotografer kontraktor</td><td>Perjanjian penggunaan foto</td><td>Media internal dan toko daring</td></tr><tr><td>Template presentasi</td><td>Pasar template digital</td><td>Lisensi pengguna akhir</td><td>Tidak boleh dijual kembali sebagai template</td></tr></tbody></table><h2>Pertanyaan Kontrak dan Jalur Eskalasi</h2><p>Dokumen kerja perlu dibahas dengan advokat berlisensi sebelum digunakan untuk mengatur kewajiban jangka panjang. Tim internal hanya menyiapkan fakta dan daftar pertanyaan, bukan menyatakan suatu klausul pasti sah atau pasti batal.</p><ul><li><strong>Identitas dan objek:</strong> siapa pihak yang terikat, produk atau layanan apa yang disepakati, dan bagaimana perubahannya dicatat?</li><li><strong>Hak cipta:</strong> siapa pemegang hak atas desain, foto, dan kode, serta apakah ada izin untuk memodifikasinya?</li><li><strong>Pembayaran:</strong> kapan jatuh tempo, apa dasar penolakan pembayaran, dan bagaimana sengketa diselesaikan?</li><li><strong>Eskalasi:</strong> hentikan publikasi klaim yang meragukan, simpan bukti, lalu mintai tinjauan pemilik usaha dan penasihat hukum.</li><li><strong>Pemantauan:</strong> periksa ulang materi setiap kuartal dan segera cabut aset yang lisensinya kedaluwarsa.</li></ul><p><small><sup>1</sup> Sumber pendidikan: UU No. 8 Tahun 1999 tentang Perlindungan Konsumen dan UU No. 28 Tahun 2014 tentang Hak Cipta. Pemaknaan untuk kasus spesifik harus dikonfirmasi kepada advokat berlisensi.</small></p>`,
+  },
+  referenceSolutions: [
+    'Tinjauan klaim berdasarkan bukti',
+    'Daftar pertanyaan kontrak untuk advokat',
+    'Arsip lisensi aset digital',
+    'Disclaimer pada seluruh materi',
+  ],
+  reputationReward: 12,
+  xpReward: 100,
+  coinsReward: 30,
+  mentorDebrief: { keyTakeaway: 'Kepatuhan dimulai dari bukti dan sumber yang dapat diverifikasi.', pitfallAvoided: 'Mengubah materi pendidikan menjadi nasihat hukum atau kontrak yang mengaku sah.', industryContext: 'UMKM tetap perlu konsultasi profesional untuk keputusan spesifik.' },
+}];

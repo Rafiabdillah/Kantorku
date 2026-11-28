@@ -19,7 +19,7 @@ import {
   AlignCenter,
   AlignJustify,
 } from 'lucide-react';
-import { parseDocumentStructure } from '../../engine/wordValidator';
+import { parseDocumentStructure, WordDocStructure } from '../../engine/wordValidator';
 import { sound } from '../../services/sound';
 
 interface WordDocumentEditorProps {
@@ -38,6 +38,7 @@ export const WordDocumentEditor: React.FC<WordDocumentEditorProps> = ({
   const [marginPreset, setMarginPreset] = useState<'akademik' | 'normal'>('akademik');
   const [watermark, setWatermark] = useState<string>('');
   const [textAlign, setTextAlign] = useState<'left' | 'center' | 'justify'>('left');
+  const [docMeta, setDocMeta] = useState<WordDocStructure | null>(null);
 
   const editor = useEditor({
     extensions: [
@@ -74,7 +75,12 @@ export const WordDocumentEditor: React.FC<WordDocumentEditorProps> = ({
     }
   }, [content, editor]);
 
-  const docMeta = parseDocumentStructure(content);
+  // Structure analysis scans the entire document; debounce it so every keystroke does
+  // not block the editor's render. The latest committed content always wins.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDocMeta(parseDocumentStructure(content)), 200);
+    return () => window.clearTimeout(timer);
+  }, [content]);
 
   const handleExportDoc = () => {
     sound.playClick();
@@ -409,13 +415,13 @@ export const WordDocumentEditor: React.FC<WordDocumentEditorProps> = ({
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5 text-slate-500" />
-            <span className="font-semibold text-slate-700">{docMeta.wordCount} Kata</span>
+            <span className="font-semibold text-slate-700">{docMeta?.wordCount ?? 0} Kata</span>
           </div>
           <span>•</span>
-          <span>{docMeta.paragraphCount} Paragraf</span>
+          <span>{docMeta?.paragraphCount ?? 0} Paragraf</span>
           <span>•</span>
-          <span>{docMeta.headings.length} Judul (H1/H2)</span>
-          {docMeta.hasTable && (
+          <span>{docMeta?.headings.length ?? 0} Judul (H1/H2)</span>
+          {docMeta?.hasTable && (
             <>
               <span>•</span>
               <span className="text-emerald-700 font-semibold">
@@ -423,7 +429,7 @@ export const WordDocumentEditor: React.FC<WordDocumentEditorProps> = ({
               </span>
             </>
           )}
-          {docMeta.hasFootnote && (
+          {docMeta?.hasFootnote && (
             <>
               <span>•</span>
               <span className="text-purple-700 font-semibold">Sitasi / Footnote</span>

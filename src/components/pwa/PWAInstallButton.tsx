@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, Share2, PlusSquare, X } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { sound } from '../../services/sound';
+import { ModalDialog } from '../common/ModalDialog';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -49,10 +50,13 @@ export const PWAInstallButton: React.FC = () => {
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-            <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl text-slate-100">
+          <ModalDialog
+            labelledBy="pwa-ios-guide-title"
+            onDismiss={() => setShowIOSGuide(false)}
+            panelClassName="max-w-sm rounded-2xl! border-slate-700! bg-slate-900! p-6! text-slate-100!"
+          >
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <h3 id="pwa-ios-guide-title" className="text-sm font-bold text-white flex items-center gap-2">
                   <Download className="w-4 h-4 text-emerald-400" />
                   Pasang di iPhone / iPad
                 </h3>
@@ -79,7 +83,7 @@ export const PWAInstallButton: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-400 italic">
-                  Aplikasi akan terpasang di layar utama HP Anda dan dapat dibuka langsung bahkan tanpa internet (Offline).
+                  Setelah aplikasi pernah dibuka online, materi yang tersimpan dapat diakses tanpa internet. Tautan eksternal tetap memerlukan koneksi.
                 </div>
               </div>
 
@@ -89,8 +93,7 @@ export const PWAInstallButton: React.FC = () => {
               >
                 Mengerti
               </button>
-            </div>
-          </div>
+          </ModalDialog>
         )}
       </>
     );
@@ -113,13 +116,12 @@ export const PWAInstallButton: React.FC = () => {
       </button>
 
       {showBrowserGuide && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Panduan pasang aplikasi"
+        <ModalDialog
+          labelledBy="pwa-browser-guide-title"
+          onDismiss={() => setShowBrowserGuide(false)}
+          panelClassName="max-w-sm rounded-2xl! border-slate-700! bg-slate-900! p-6! text-slate-100!"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl text-slate-100">
+          <h2 id="pwa-browser-guide-title" className="sr-only">Panduan pasang aplikasi</h2>
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Download className="w-4 h-4 text-emerald-400" />
@@ -144,7 +146,7 @@ export const PWAInstallButton: React.FC = () => {
                 <p className="mt-1">Ketuk <strong>Bagikan</strong>, lalu pilih <strong>Tambah ke Layar Utama</strong>.</p>
               </div>
               <div className="rounded-xl border border-slate-700 bg-slate-800/60 p-3">
-                Setelah terpasang, KantorKu dapat dibuka dari ikon aplikasi dan dijalankan dengan mode offline.
+                Setelah pernah dibuka online, KantorKu dapat dibuka dari ikon aplikasi dan memakai materi yang sudah tersimpan secara offline. Tautan eksternal tetap memerlukan internet.
               </div>
             </div>
             <button
@@ -154,8 +156,7 @@ export const PWAInstallButton: React.FC = () => {
             >
               Mengerti
             </button>
-          </div>
-        </div>
+        </ModalDialog>
       )}
     </>
   );

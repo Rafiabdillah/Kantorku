@@ -7,6 +7,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useGameStore } from '../../../store/useGameStore';
+import { ALL_SKILLS } from '../../../content/skills';
 import {
   ALL_LESSONS,
   LEARNING_PATHS,
@@ -43,6 +44,7 @@ import {
   FileCode,
   Layers,
   FileDown,
+  RotateCcw,
 } from 'lucide-react';
 
 export type LearningCenterTab =
@@ -117,6 +119,25 @@ export const LearningCenterView: React.FC = () => {
   // Adaptive recommendations based on user progress and weak points
   const adaptiveRecs = learningRepo.getAdaptiveRecommendations(profile, []);
   const allPaths = learningRepo.getAllPaths();
+  const dueReviews = learningRepo.getDueLessonReviews(profile);
+
+  const getReviewLesson = (sourceId: string, skillId: string) => {
+    const sourceLesson = getLessonById(sourceId);
+    if (sourceLesson) return sourceLesson;
+    const track = skillId === 'D1-SKILL-01' ? 'excel'
+      : skillId === 'D2-SKILL-01' ? 'word'
+        : skillId === 'D5-SKILL-01' ? 'coding'
+          : skillId === 'D5-SKILL-02' ? 'web' : undefined;
+    return ALL_LESSONS.find((lesson) => lesson.skillId === skillId)
+      ?? ALL_LESSONS.find((lesson) => lesson.track === track);
+  };
+
+  const openReview = (sourceId: string, skillId: string) => {
+    sound.playClick();
+    const lesson = getReviewLesson(sourceId, skillId);
+    if (lesson) openLesson(lesson.id);
+    else setView('skills-map');
+  };
 
   // Filtered glossary
   const filteredGlossary = GLOSSARY_TERMS.filter((g) => {
@@ -279,6 +300,63 @@ export const LearningCenterView: React.FC = () => {
               </div>
             );
           })()}
+
+          {/* Retrieval jatuh tempo */}
+          <section className="space-y-3" aria-labelledby="due-review-heading">
+            <div className="flex items-center gap-2">
+              <RotateCcw className="w-5 h-5 text-indigo-600" />
+              <h2 id="due-review-heading" className="text-base font-extrabold text-slate-900">
+                Retrieval Jatuh Tempo
+              </h2>
+              <span className="text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full px-2.5 py-0.5">
+                {dueReviews.length}
+              </span>
+            </div>
+            {dueReviews.length === 0 ? (
+              <div className="p-4 bg-white rounded-2xl border border-slate-200 text-xs text-slate-600">
+                Belum ada retrieval jatuh tempo. Jadwal berikutnya dibuat dari hasil kuis, latihan, misi, atau kasus terakhir.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {dueReviews.map(({ review, lesson, readiness, overdueDays }) => {
+                  const skill = ALL_SKILLS.find((item) => item.id === review.skillId);
+                  return (
+                    <article key={review.skillId} className="p-4 bg-white rounded-2xl border border-indigo-200 flex flex-col gap-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <span className="text-[11px] font-bold text-indigo-700 uppercase">{review.skillId}</span>
+                          <h3 className="font-extrabold text-sm text-slate-900 mt-0.5">
+                            {lesson?.title ?? skill?.name ?? 'Latihan kompetensi'}
+                          </h3>
+                        </div>
+                        <span className={`text-xs font-black px-2.5 py-1 rounded-lg ${readiness < 70 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>
+                          Siap {readiness}%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
+                        <span>Skor terakhir: <strong>{review.score}%</strong></span>
+                        <span>Interval: <strong>{review.intervalDays} hari</strong></span>
+                        <span>Terlambat: <strong>{overdueDays} hari</strong></span>
+                        <span>Percobaan: <strong>{review.attempts}</strong> · lapses: <strong>{review.lapses}</strong></span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                        <span className="text-[11px] text-slate-500">
+                          Due {new Date(review.dueAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openReview(review.sourceId, review.skillId)}
+                          className="px-3 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                        >
+                          {getReviewLesson(review.sourceId, review.skillId) ? 'Review Tanpa XP' : 'Buka Peta'}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           {/* 1. Rekomendasi Adaptif */}
           <div className="space-y-3">

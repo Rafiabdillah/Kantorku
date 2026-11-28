@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LessonSchema,
@@ -18,10 +18,29 @@ import {
   getLessonsForLevel,
   getLessonsForTrack,
 } from '../content/lessons';
-import { learningRepo } from '../features/learning/learningRepo';
+import { LearningRepository, learningRepo } from '../features/learning/learningRepo';
 import { PlayerProfile } from '../types';
 
 import { LEVELS } from '../content/levels';
+
+function installLearningStorage(t: TestContext, initial: Record<string, string> = {}) {
+  const values = new Map(Object.entries(initial));
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage: Storage = {
+    get length() { return values.size; },
+    clear: () => values.clear(),
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: storage });
+  t.after(() => {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  return values;
+}
 
 test('Learning Content: All lessons pass Zod schema validation', () => {
   assert.ok(ALL_LESSONS.length >= 39, `There should be at least 39 lessons registered (actual: ${ALL_LESSONS.length})`);
@@ -117,6 +136,71 @@ test('Learning Repository: Notes creation and Markdown export', () => {
 
   learningRepo.deleteNote(note.id);
   assert.equal(learningRepo.getState().notes.some((n) => n.id === note.id), false);
+});
+
+test('Learning Repository: legacy progress migrates once and stays isolated across profiles', (t) => {
+  const lessonId = ALL_LESSONS[0].id;
+  const values = installLearningStorage(t, {
+    kantorku_learning_progress_v2: JSON.stringify({
+      progress: { [lessonId]: { lessonId, completed: true, completedSteps: [0], quizScore: 90 } },
+      notes: [{ id: 'legacy-note', lessonId, stepIndex: 0, noteText: 'Catatan lama' }],
+      bookmarkedLessonIds: [lessonId],
+      preferredMode: 'mandiri',
+    }),
+  });
+  const repo = new LearningRepository('profile-a');
+
+  assert.equal(repo.getLessonProgress(lessonId).completed, true);
+  assert.equal(repo.getState().notes[0]?.id, 'legacy-note');
+  assert.equal(repo.getState().preferredMode, 'mandiri');
+  assert.equal(values.has('kantorku_learning_progress_v2'), false);
+  assert.ok(values.has('kantorku_learning_progress_v3:profile-a'));
+
+  repo.setProfile('profile-b');
+  assert.equal(repo.getLessonProgress(lessonId).completed, false);
+  assert.deepEqual(repo.getState().notes, []);
+  assert.equal(repo.completeLesson(lessonId, 80).newlyCompleted, true);
+  assert.equal(repo.completeLesson(lessonId, 95).newlyCompleted, false);
+
+  repo.setProfile('profile-a');
+  assert.equal(repo.getLessonProgress(lessonId).quizScore, 90);
+  assert.equal(repo.getState().notes[0]?.id, 'legacy-note');
+  repo.clearProfile('profile-a');
+  assert.deepEqual(repo.getState().progress, {});
+  assert.equal(values.has('kantorku_learning_progress_v3:profile-a'), false);
+  assert.ok(values.has('kantorku_learning_progress_v3:profile-b'));
+
+  values.set('kantorku_learning_progress_v3:profile-c', JSON.stringify({ progress: {} }));
+  values.set('kantorku_learning_progress_v2', JSON.stringify({ progress: {} }));
+  repo.clearAllProfiles();
+  assert.deepEqual([...values.keys()].filter((key) => key.startsWith('kantorku_learning_progress_')), []);
+  assert.deepEqual(repo.getState().progress, {});
+});
+
+test('Learning Repository: malformed persisted entries are discarded without losing valid data', (t) => {
+  const lessonId = ALL_LESSONS[0].id;
+  const values = installLearningStorage(t, {
+    'kantorku_learning_progress_v3:profile-a': JSON.stringify({
+      progress: {
+        [lessonId]: { lessonId, completed: true, completedSteps: [0, 'bad'], currentStepIndex: 0 },
+        broken: null,
+        mismatch: { lessonId: 'other-lesson', completed: true },
+      },
+      notes: [
+        { id: 'valid-note', lessonId, stepIndex: 0, noteText: 'Catatan valid' },
+        null,
+        { id: 'broken-note' },
+      ],
+      bookmarkedLessonIds: [lessonId, 42, lessonId],
+      customPaths: [LEARNING_PATHS[0], { id: 'broken-path' }],
+    }),
+  });
+  const repo = new LearningRepository('profile-a');
+  assert.deepEqual(repo.getState().progress, {});
+  assert.deepEqual(repo.getState().notes.map((note) => note.id), ['valid-note']);
+  assert.deepEqual(repo.getState().bookmarkedLessonIds, [lessonId]);
+  assert.deepEqual(repo.getState().customPaths.map((path) => path.id), [LEARNING_PATHS[0].id]);
+  assert.equal(values.has('kantorku_learning_progress_v3:profile-a'), true);
 });
 
 test('Learning Repository: Adaptive recommendations based on profile mastery', () => {

@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const baseURL = process.env.PWA_BASE_URL || 'http://127.0.0.1:4173/';
+
 export default defineConfig({
   testDir: './tests/e2e',
   // Views such as skills-map are compiled lazily by the Vite dev server; a cold transform
@@ -15,15 +17,15 @@ export default defineConfig({
   workers: process.env.CI ? 2 : 1,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL,
     trace: 'off',
   },
   webServer: {
     // `npm run test:e2e` builds first, so the suite always exercises the production bundle and
     // editing a source file mid-run can no longer invalidate modules under a running test.
-    command: 'npm run preview -- --port 3000 --strictPort',
-    url: 'http://localhost:3000',
-    reuseExistingServer: true,
+    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
+    url: baseURL,
+    reuseExistingServer: false,
     timeout: 120000,
   },
   projects: [

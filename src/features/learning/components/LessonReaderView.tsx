@@ -6,8 +6,9 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Lesson, LearningMode, FontSizeSetting, QuizQuestion } from '../types';
+import { Lesson, LearningMode, FontSizeSetting } from '../types';
 import { learningRepo } from '../learningRepo';
+import { isQuizAnswerCorrect, scoreQuiz } from '../quizScoring';
 import { InteractiveMiniEditor } from './InteractiveMiniEditor';
 import { CharacterAvatar } from '../../../components/character/CharacterAvatar';
 import { sound } from '../../../services/sound';
@@ -33,6 +34,13 @@ import {
   AlertCircle,
   Award,
 } from 'lucide-react';
+
+const LESSON_COMPETENCY_SKILL: Record<Lesson['track'], string> = {
+  excel: 'D1-SKILL-01',
+  word: 'D2-SKILL-01',
+  coding: 'D5-SKILL-01',
+  web: 'D5-SKILL-02',
+};
 
 interface LessonReaderViewProps {
   lesson: Lesson;
@@ -68,8 +76,9 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   const [speechWarning, setSpeechWarning] = useState<string | null>(null);
 
   // Quiz state
-  const [quizAnswers, setQuizAnswers] = useState<Record<string, any>>({});
-  const [submittedQuiz, setSubmittedQuiz] = useState<boolean>(false);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, unknown>>({});
+  const [quizScores, setQuizScores] = useState<Record<number, number>>({});
+  const [quizCompletionWarning, setQuizCompletionWarning] = useState<string | null>(null);
 
   // Mandiri Mode Collapsible Accordion State
   const [mandiriExpanded, setMandiriExpanded] = useState<boolean>(false);
@@ -94,6 +103,26 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   const totalSteps = lesson.steps.length;
   const activeStep = lesson.steps[currentStep] || lesson.steps[0];
   const isBookmarked = learningState.bookmarkedLessonIds.includes(lesson.id);
+  const quizStepIndexes = lesson.steps.flatMap((step, index) => (step.type === 'kuis' ? [index] : []));
+  const activeQuizScore = quizScores[currentStep];
+  const isActiveQuizSubmitted = activeStep.type === 'kuis' && activeQuizScore !== undefined;
+  const activeQuizAnswers =
+    activeStep.type === 'kuis'
+      ? Object.fromEntries(activeStep.questions.map((question) => [question.id, quizAnswers[`${currentStep}:${question.id}`]]))
+      : {};
+
+  const submitActiveQuiz = () => {
+    if (activeStep.type !== 'kuis' || isActiveQuizSubmitted) return;
+    const allAnswered = activeStep.questions.every((question) => {
+      const answer = activeQuizAnswers[question.id];
+      return Array.isArray(answer) ? answer.length > 0 : answer !== undefined && String(answer).trim() !== '';
+    });
+    if (!allAnswered) return;
+    const score = scoreQuiz(activeStep.questions, activeQuizAnswers);
+    setQuizScores((previous) => ({ ...previous, [currentStep]: score }));
+    useGameStore.getState().recordSkillReview(LESSON_COMPETENCY_SKILL[lesson.track], lesson.id, score);
+    sound.playClick();
+  };
 
   // Handle Step Navigation
   const handleNextStep = () => {
@@ -104,11 +133,21 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
       setCurrentStep(currentStep + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
-      // Completed all steps!
-      const { newlyCompleted } = learningRepo.completeLesson(lesson.id);
+      const missingQuizStep = quizStepIndexes.find((stepIndex) => quizScores[stepIndex] === undefined);
+      if (missingQuizStep !== undefined) {
+        setQuizCompletionWarning('Selesaikan semua kuis sebelum menandai pelajaran ini selesai.');
+        setCurrentStep(missingQuizStep);
+        return;
+      }
+      const measuredScores = quizStepIndexes.map((stepIndex) => quizScores[stepIndex]);
+      const quizScore = measuredScores.length
+        ? Math.round(measuredScores.reduce((total, score) => total + score, 0) / measuredScores.length)
+        : undefined;
+      const { newlyCompleted } = learningRepo.completeLesson(lesson.id, quizScore);
+      setQuizCompletionWarning(null);
       if (newlyCompleted) {
         sound.playSuccess();
-        useGameStore.getState().recordLessonStreak();
+        useGameStore.getState().recordLessonStreak(lesson.id);
       }
     }
   };
@@ -419,6 +458,12 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
         </div>
       )}
 
+      {quizCompletionWarning && (
+        <div role="alert" className="p-3 bg-amber-50 text-amber-900 border border-amber-200 rounded-2xl text-xs font-semibold">
+          {quizCompletionWarning}
+        </div>
+      )}
+
       {/* Character Introduction Dialog */}
       {lesson.characterIntro && learningState.showCharacterIntros && currentStep === 0 && (
         <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200/80 shadow-xs flex items-start gap-3 animate-in fade-in duration-300">
@@ -519,14 +564,21 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
         {/* 4. KUIS STEP */}
         {activeStep.type === 'kuis' && (
           <div className="space-y-6">
-            <div className="text-xs text-slate-500">
-              Uji pemahamanmu! Tidak ada penalti XP. Pilih jawaban dan cek penjelasannya langsung.
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="text-xs text-slate-500">
+                Jawaban tersimpan sebagai bukti mastery dan jadwal retrieval. Mengulang tidak menambah XP.
+              </div>
+              {isActiveQuizSubmitted && (
+                <div className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                  Skor kuis: {activeQuizScore}%
+                </div>
+              )}
             </div>
 
-            {activeStep.questions.map((q: QuizQuestion, qIdx: number) => {
-              const selected = quizAnswers[q.id];
-              const isSubmitted = submittedQuiz;
-              const isCorrect = selected === q.correctAnswer;
+            {activeStep.questions.map((q, qIdx) => {
+              const answerKey = `${currentStep}:${q.id}`;
+              const selected = quizAnswers[answerKey];
+              const isCorrect = isQuizAnswerCorrect(q, selected);
 
               return (
                 <div key={q.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
@@ -534,43 +586,69 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                     {qIdx + 1}. {q.prompt}
                   </div>
 
-                  {q.options && (
+                  {q.options ? (
                     <div className="space-y-2">
                       {q.options.map((opt, optIdx) => {
                         const isThisSelected = selected === opt;
-                        const isThisCorrect = opt === q.correctAnswer;
+                        const isThisCorrect = isQuizAnswerCorrect(q, opt);
 
                         return (
                           <button
                             key={optIdx}
                             type="button"
+                            aria-pressed={isThisSelected}
+                            disabled={isActiveQuizSubmitted}
                             onClick={() => {
-                              if (!submittedQuiz) {
-                                setQuizAnswers({ ...quizAnswers, [q.id]: opt });
+                              if (!isActiveQuizSubmitted) {
+                                setQuizAnswers({ ...quizAnswers, [answerKey]: opt });
                               }
                             }}
-                            className={`w-full p-3 rounded-xl text-xs text-left font-medium transition flex items-center justify-between border cursor-pointer ${
+                            className={`w-full p-3 rounded-xl text-xs text-left font-medium transition flex items-center justify-between border cursor-pointer disabled:cursor-default ${
                               isThisSelected
                                 ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold'
                                 : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
                             } ${
-                              isSubmitted && isThisCorrect ? 'ring-2 ring-emerald-500 bg-emerald-100/60' : ''
+                              isActiveQuizSubmitted && isThisCorrect ? 'ring-2 ring-emerald-500 bg-emerald-100/60' : ''
+                            } ${
+                              isActiveQuizSubmitted && isThisSelected && !isThisCorrect ? 'ring-2 ring-rose-400 bg-rose-50' : ''
                             }`}
                           >
                             <span>{opt}</span>
-                            {isThisSelected && !isSubmitted && (
+                            {isThisSelected && !isActiveQuizSubmitted && (
                               <Check className="w-4 h-4 text-emerald-700 shrink-0" />
                             )}
-                            {isSubmitted && isThisCorrect && (
+                            {isActiveQuizSubmitted && isThisCorrect && (
                               <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                             )}
                           </button>
                         );
                       })}
                     </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <label htmlFor={answerKey} className="text-xs font-semibold text-slate-600">
+                        {Array.isArray(q.correctAnswer) ? 'Jawaban urut, pisahkan dengan koma' : 'Ketik jawabanmu'}
+                      </label>
+                      <input
+                        id={answerKey}
+                        type="text"
+                        value={typeof selected === 'string' ? selected : ''}
+                        disabled={isActiveQuizSubmitted}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setQuizAnswers({
+                            ...quizAnswers,
+                            [answerKey]: Array.isArray(q.correctAnswer)
+                              ? value.split(',').map((item) => item.trim()).filter(Boolean)
+                              : value,
+                          });
+                        }}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 disabled:bg-slate-100"
+                      />
+                    </div>
                   )}
 
-                  {isSubmitted && (
+                  {isActiveQuizSubmitted && (
                     <div
                       className={`p-3 rounded-xl text-xs leading-relaxed ${
                         isCorrect
@@ -578,23 +656,23 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                           : 'bg-rose-100 text-rose-900 border border-rose-200'
                       }`}
                     >
-                      <strong>{isCorrect ? '✅ Tepat Sekali!' : '❌ Belum Benar.'}</strong>{' '}
-                      {q.explanation}
+                      <strong>{isCorrect ? 'Tepat Sekali!' : 'Belum Benar.'}</strong> {q.explanation}
                     </div>
                   )}
                 </div>
               );
             })}
 
-            <div className="flex justify-end">
-              {!submittedQuiz ? (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+              {!isActiveQuizSubmitted ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSubmittedQuiz(true);
-                    sound.playClick();
-                  }}
-                  className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs transition cursor-pointer"
+                  disabled={!activeStep.questions.every((question) => {
+                    const answer = activeQuizAnswers[question.id];
+                    return Array.isArray(answer) ? answer.length > 0 : answer !== undefined && String(answer).trim() !== '';
+                  })}
+                  onClick={submitActiveQuiz}
+                  className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cek Jawaban Kuis
                 </button>
@@ -602,8 +680,16 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSubmittedQuiz(false);
-                    setQuizAnswers({});
+                    setQuizScores((previous) => {
+                      const next = { ...previous };
+                      delete next[currentStep];
+                      return next;
+                    });
+                    setQuizAnswers((previous) => {
+                      const next = { ...previous };
+                      activeStep.questions.forEach((question) => delete next[`${currentStep}:${question.id}`]);
+                      return next;
+                    });
                   }}
                   className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
                 >

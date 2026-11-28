@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import fs from 'fs';
+import { getExamQuestions, type ExamTrack } from '../../src/content/examQuestions';
 
 const IGNORED_CONSOLE = ['WebSocket', 'favicon', 'Download the React DevTools'];
 
@@ -25,6 +26,34 @@ async function fillCell(page: Page, addr: string, value: string) {
   const formulaBar = page.locator('[data-formula-bar]');
   await formulaBar.fill(value);
   await formulaBar.press('Enter');
+}
+
+async function seedPracticalEvidence(page: Page, track: ExamTrack, caseId: string) {
+  await page.evaluate(({ track, caseId }) => {
+    const envelope = JSON.parse(localStorage.getItem('kantorku_game_storage_v1') || '{}');
+    const profileId = envelope.state.activeProfileId;
+    const profile = {
+      ...envelope.state.profile,
+      completedCaseIds: Array.from(new Set([...(envelope.state.profile.completedCaseIds ?? []), caseId])),
+      examRecords: [{
+        id: `practical-${track}-seed`,
+        tier: 1,
+        track,
+        practicalCaseId: caseId,
+        practicalPassed: true,
+        passed: false,
+        attemptedAt: '2026-11-01T08:00:00.000Z',
+      }, ...(envelope.state.profile.examRecords ?? [])],
+    };
+    envelope.state.profile = profile;
+    envelope.state.progressByProfileId[profileId] = {
+      ...envelope.state.progressByProfileId[profileId],
+      profile,
+    };
+    localStorage.setItem('kantorku_game_storage_v1', JSON.stringify(envelope));
+  }, { track, caseId });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: /Sertifikasi Kompetensi/ })).toBeVisible();
 }
 
 test.describe('KantorKu full feature simulation', () => {
@@ -75,16 +104,17 @@ test.describe('KantorKu full feature simulation', () => {
 
   test('SIM.03 Case file: clarification reply and handover debrief', async ({ page }) => {
     const errors = watchErrors(page);
-    await openView(page, 'case=case-01-sayur');
+    await openView(page, 'case=case-t1-01-warung');
 
     await expect(page.getByText(/Kasus Nyata, /)).toBeVisible({ timeout: 15000 });
-    await page.getByRole('button', { name: /Keluarkan transaksi Retur/ }).click();
-    await expect(page.getByText(/Tepat sekali! Omzet bersih/)).toBeVisible();
+    await page.getByRole('button', { name: /Pakai rumus yang mengambil jumlah dan harga/ }).click();
+    await expect(page.getByText(/Tepat\. Kalau harga diganti/)).toBeVisible();
 
-    await fillCell(page, 'C2', '=B2/$B$5');
-    await fillCell(page, 'C3', '=B3/$B$5');
-    await fillCell(page, 'C4', '=B4/$B$5');
-    await page.locator('textarea[placeholder*="ringkasan hasil pekerjaan"]').fill('Rekap sayur selesai, retur dikeluarkan dari omzet bersih.');
+    await fillCell(page, 'D2', '=B2*C2');
+    await fillCell(page, 'D3', '=B3*C3');
+    await fillCell(page, 'D4', '=B4*C4');
+    await fillCell(page, 'D5', '=SUM(D2:D4)');
+    await page.locator('textarea[placeholder*="ringkasan hasil pekerjaan"]').fill('Subtotal dan total belanja dihitung otomatis dengan rumus lalu diperiksa ulang.');
     await page.getByRole('button', { name: 'Kirim Serah Terima' }).click();
 
     await expect(page.getByRole('heading', { name: 'Serah Terima Kasus Disetujui!' })).toBeVisible();
@@ -196,30 +226,26 @@ test.describe('KantorKu full feature simulation', () => {
   test('SIM.09 Exam: web track serves web questions and issues a certificate', async ({ page }) => {
     const errors = watchErrors(page);
     await openView(page, 'exam');
+    await seedPracticalEvidence(page, 'web', 'case-t1-03-bengkel');
 
     const webTrack = page.getByRole('button', { name: /Web Frontend/ });
     await webTrack.click();
     await expect(webTrack).toHaveAttribute('aria-pressed', 'true');
 
-    await page.getByRole('button', { name: 'Mulai Ujian' }).first().click();
-    await expect(page.getByText(/Soal Ujian 1 dari 5 .*Web Frontend/)).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Tag HTML semantik/ })).toBeVisible();
+    const questions = getExamQuestions(1, 'web');
+    await page.getByRole('button', { name: 'Mulai Ujian Teori', exact: true }).first().click();
+    await expect(page.getByText(/Soal 1 dari 5 .*Web Frontend/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: questions[0].question })).toBeVisible();
 
-    const answers = [
-      '<main>',
-      'display: flex;',
-      '.menu { }',
-      /name="viewport"/,
-      'Gaya di dalamnya diterapkan saat lebar viewport 600px atau kurang',
-    ];
-    for (const answer of answers) {
-      await page.getByRole('button', { name: answer }).click();
+    for (const question of questions) {
+      const correct = question.options.find((option) => option.isCorrect)!;
+      await page.getByRole('button', { name: correct.text, exact: true }).click();
     }
 
     await expect(page.getByText('SERTIFIKAT KELULUSAN KOMPETENSI')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText(/Nomor Registrasi: KTK-2026-/)).toBeVisible();
+    await expect(page.getByText(/Nomor Registrasi: KTK-1-WEB-/)).toBeVisible();
     await expect(page.getByText('Web Frontend (HTML & CSS)').first()).toBeVisible();
-    await expect(page.getByText(/nilai keunggulan 100%/)).toBeVisible();
+    await expect(page.getByText(/nilai 100%/)).toBeVisible();
 
     expect(errors).toEqual([]);
   });
@@ -433,7 +459,7 @@ test.describe('KantorKu full feature simulation', () => {
     const savePayload = {
       app: 'kantorku',
       kind: 'save-game-progress',
-      storageVersion: 2,
+      storageVersion: 3,
       exportedAt: '2026-11-03T00:00:00.000Z',
       profile: {
         ...exported.profile,
@@ -449,13 +475,15 @@ test.describe('KantorKu full feature simulation', () => {
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(savePayload)),
     });
-    await expect(page.getByText('Progres "Toni Uji Simulasi" berhasil dipulihkan!')).toBeVisible();
-
-    await openView(page, 'office');
-    await expect(page.getByRole('heading', { name: 'Selamat Datang, Toni Uji Simulasi' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Selamat Datang, Toni Uji Simulasi' })).toBeVisible({ timeout: 15000 });
+    await expect(page).not.toHaveURL(/view=settings/);
 
     await openView(page, 'shop');
     await expect(page.getByText('777 Koin')).toBeVisible();
+
+    await openView(page, 'settings');
+    await page.getByRole('button', { name: 'Profil & Akun' }).click();
+    await expect(page.getByRole('textbox', { name: 'Nama Pegawai', exact: true })).toHaveValue('Toni Uji Simulasi');
 
     expect(errors).toEqual([]);
   });
@@ -609,7 +637,7 @@ test.describe('KantorKu full feature simulation', () => {
     const minimal = {
       app: 'kantorku',
       kind: 'save-game-progress',
-      storageVersion: 2,
+      storageVersion: 3,
       exportedAt: '2026-11-04T00:00:00.000Z',
       profile: { name: 'QA Minimal', coins: 3210, xp: 25000, currentTier: 7, completedLevelIds: ['web-t1-01'] },
     };
@@ -618,10 +646,8 @@ test.describe('KantorKu full feature simulation', () => {
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(minimal)),
     });
-    await expect(page.getByText('Progres "QA Minimal" berhasil dipulihkan!')).toBeVisible();
-
-    await openView(page, 'office');
-    await expect(page.getByRole('heading', { name: 'Selamat Datang, QA Minimal' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Selamat Datang, QA Minimal' })).toBeVisible({ timeout: 15000 });
+    await expect(page).not.toHaveURL(/view=settings/);
     await expect(page.getByText('25.000 XP').first()).toBeVisible();
 
     await openView(page, 'settings');
@@ -668,6 +694,10 @@ test.describe('KantorKu full feature simulation', () => {
       const stored = JSON.parse(localStorage.getItem('kantorku_game_storage_v1') || '{}');
       stored.state.profile.xp = 1570;
       stored.state.profile.currentTier = 1;
+      stored.state.progressByProfileId[stored.state.activeProfileId] = {
+        ...stored.state.progressByProfileId[stored.state.activeProfileId],
+        profile: stored.state.profile,
+      };
       localStorage.setItem('kantorku_game_storage_v1', JSON.stringify(stored));
     });
     await page.reload();
@@ -692,12 +722,13 @@ test.describe('KantorKu full feature simulation', () => {
     await page.getByRole('button', { name: /Kirim & Periksa Jawaban/ }).click();
     await expect(page.getByRole('heading', { name: 'Masih Ada Kesalahan' })).toBeVisible({ timeout: 15000 });
 
-    // 1 dari 3 tujuan lolos -> Benar 33%, dimensi lain belum diukur
+    // 1 dari 3 tujuan lolos; format Rupiah B2 memang sudah terukur, dimensi tanpa sinyal tetap kosong.
     await expect(page.getByText('Skor 5 Dimensi')).toBeVisible();
     await expect(page.getByText('33%', { exact: true })).toBeVisible();
-    await expect(page.getByText('Belum diukur', { exact: true })).toHaveCount(4);
+    await expect(page.getByRole('dialog').getByLabel(/^Rapi:/)).toContainText('100%');
+    await expect(page.getByText('Belum diukur', { exact: true })).toHaveCount(3);
     await expect(page.getByText('90%', { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/belum dinilai otomatis pada misi ini/)).toBeVisible();
+    await expect(page.getByRole('dialog').getByText(/engine belum punya bukti otomatis/)).toBeVisible();
 
     expect(errors).toEqual([]);
   });
@@ -705,7 +736,7 @@ test.describe('KantorKu full feature simulation', () => {
   test('SIM.27 Case handover: nothing done is refused, real clarification plus note is scored', async ({ page }) => {
     const errors = watchErrors(page);
 
-    await openView(page, 'case=case-01-sayur');
+    await openView(page, 'case=case-t1-01-warung');
     await expect(page.getByText(/Kasus Nyata, /)).toBeVisible({ timeout: 15000 });
 
     await page.getByRole('button', { name: 'Kirim Serah Terima' }).click();
@@ -720,14 +751,15 @@ test.describe('KantorKu full feature simulation', () => {
     await openView(page, 'office');
     await expect(page.getByRole('main').getByText('0 XP').first()).toBeVisible();
 
-    await openView(page, 'case=case-01-sayur');
-    await page.getByRole('button', { name: /Keluarkan transaksi Retur/ }).click();
-    await fillCell(page, 'C2', '=B2/$B$5');
-    await fillCell(page, 'C3', '=B3/$B$5');
-    await fillCell(page, 'C4', '=B4/$B$5');
+    await openView(page, 'case=case-t1-01-warung');
+    await page.getByRole('button', { name: /Pakai rumus yang mengambil jumlah dan harga/ }).click();
+    await fillCell(page, 'D2', '=B2*C2');
+    await fillCell(page, 'D3', '=B3*C3');
+    await fillCell(page, 'D4', '=B4*C4');
+    await fillCell(page, 'D5', '=SUM(D2:D4)');
     await page
       .locator('textarea[placeholder*="ringkasan hasil pekerjaan"]')
-      .fill('Retur dikeluarkan dari omzet bersih, rekap siap dibagikan.');
+      .fill('Subtotal dan total belanja dihitung dengan rumus dan siap dibagikan.');
     await page.getByRole('button', { name: 'Kirim Serah Terima' }).click();
 
     await expect(page.getByRole('heading', { name: 'Serah Terima Kasus Disetujui!' })).toBeVisible();
@@ -736,6 +768,26 @@ test.describe('KantorKu full feature simulation', () => {
     await expect(verdict.getByText('100%', { exact: true })).toHaveCount(2);
     await expect(verdict.getByText('Belum diukur', { exact: true })).toHaveCount(3);
     await expect(page.getByText(/Klarifikasi klien dijawab dengan opsi yang paling aman/)).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('SIM.28 Full Excel formula work: rubric credits measured signals only', async ({ page }) => {
+    const errors = watchErrors(page);
+
+    await openView(page, 'mission&level=excel-t1-02');
+    await expect(page.getByText('Target Pekerjaan')).toBeVisible({ timeout: 15000 });
+    await fillCell(page, 'B5', '=SUM(B2:B4)');
+    await page.getByRole('button', { name: /Kirim & Periksa Jawaban/ }).click();
+
+    await expect(page.getByRole('heading', { name: 'Misi Berhasil Diselesaikan!' })).toBeVisible({ timeout: 15000 });
+    const verdict = page.getByRole('dialog');
+    await expect(verdict.getByText('Skor 5 Dimensi')).toBeVisible();
+    await expect(verdict.getByLabel(/^Benar:/)).toContainText('100%');
+    await expect(verdict.getByLabel(/^Efisien:/)).toContainText('100%');
+    await expect(verdict.getByLabel(/^Rapi:/)).toContainText('100%');
+    await expect(verdict.getByLabel(/^Dirawat:/)).toContainText('100%');
+    await expect(verdict.getByLabel(/^Komunikasi:/)).toContainText('Belum diukur');
 
     expect(errors).toEqual([]);
   });

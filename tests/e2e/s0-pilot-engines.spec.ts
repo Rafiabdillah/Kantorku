@@ -278,7 +278,7 @@ test.describe('KantorKu Wave S0: Pilot Engines & Semesta Keterampilan Suite', ()
   });
 
   // 5. Store Migration (Legacy Profile Fixture)
-  test('Store Migration: Upgrades legacy profile v1 to v2 while preserving progress and populating domainMastery', async ({ page }) => {
+  test('Store Migration: Upgrades legacy profile v1 to the current version while preserving progress and populating domainMastery', async ({ page }) => {
     // Inject legacy v1 localStorage state before navigating
     await page.addInitScript(() => {
       const legacyStorage = {
@@ -310,14 +310,14 @@ test.describe('KantorKu Wave S0: Pilot Engines & Semesta Keterampilan Suite', ()
     // Verify that player name & progress were preserved in UI
     await expect(page.getByRole('heading', { name: /Selamat Datang, Rudi Hartono/ })).toBeVisible();
 
-    // Verify that localStorage has been migrated to version 2 and contains domainMastery
+    // Verify that localStorage has been migrated to the current version and contains domainMastery
     const storedState = await page.evaluate(() => {
       const raw = localStorage.getItem('kantorku_game_storage_v1');
       return raw ? JSON.parse(raw) : null;
     });
 
     expect(storedState).not.toBeNull();
-    expect(storedState.version).toBe(2);
+    expect(storedState.version).toBe(3);
     expect(storedState.state.profile.domainMastery).toBeDefined();
     expect(storedState.state.profile.domainMastery.D1).toBe(80); // From excel
     expect(storedState.state.profile.domainMastery.D2).toBe(50); // From word

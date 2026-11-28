@@ -6,8 +6,11 @@ import {
   clampScore,
   correctnessFromObjectives,
   evaluateCaseHandover,
+  evaluateExcelChecks,
   hasMeasuredScore,
   isHandoverWritten,
+  ratioScore,
+  rubricFromExcelSignals,
 } from '../engine/evaluation';
 import { isBlankWork } from '../engine/submissionGuard';
 
@@ -43,6 +46,24 @@ test('correctnessFromObjectives: Excel/Code missions are scored by objectives on
   assert.equal(correctnessFromObjectives({ a: { status: 'passed' } }), 100);
 });
 
+test('ratioScore: missing evidence stays null and partial evidence is rounded', () => {
+  assert.equal(ratioScore(undefined), null);
+  assert.equal(ratioScore([]), null);
+  assert.equal(ratioScore([true, false, false]), 33);
+  assert.equal(ratioScore([true, true]), 100);
+});
+
+test('rubricFromExcelSignals: only measured dimensions receive scores', () => {
+  assert.deepEqual(
+    rubricFromExcelSignals({ values: [true], formulas: [true], dynamic: [true], formats: [true] }),
+    { correctness: 100, efficiency: 100, neatness: 100, maintainability: 100, communication: null }
+  );
+  assert.deepEqual(
+    rubricFromExcelSignals({ values: [true, false], formulas: [false] }),
+    { correctness: 50, efficiency: null, neatness: null, maintainability: 0, communication: null }
+  );
+});
+
 test('isHandoverWritten: the prefilled example note is not real work', () => {
   assert.equal(isHandoverWritten(DEFAULT_NOTE, DEFAULT_NOTE), false);
   assert.equal(isHandoverWritten('   ', DEFAULT_NOTE), false);
@@ -57,13 +78,14 @@ test('evaluateCaseHandover: an untouched case is blocked with concrete notes', (
     clarificationOptimal: false,
     handoverWritten: false,
   });
-  assert.equal(res.blockers.length, 2);
+  assert.equal(res.blockers.length, 3);
+  assert.match(res.blockers.join(' '), /pemeriksaan deliverable/);
   assert.match(res.blockers.join(' '), /klarifikasi/);
   assert.match(res.blockers.join(' '), /serah terima/);
   assert.equal(res.rubric.efficiency, null);
   assert.equal(res.rubric.neatness, null);
   assert.equal(res.rubric.maintainability, null);
-  assert.equal(res.rubric.correctness, 0);
+  assert.equal(res.rubric.correctness, null);
   assert.equal(res.rubric.communication, 0);
 });
 
@@ -73,6 +95,7 @@ test('evaluateCaseHandover: answered plus written note passes and is scored hone
     clarificationAnswered: true,
     clarificationOptimal: true,
     handoverWritten: true,
+    deliverable: { checked: true, passed: true, messages: [] },
   });
   assert.deepEqual(res.blockers, []);
   assert.equal(res.rubric.correctness, 100);
@@ -86,6 +109,7 @@ test('evaluateCaseHandover: a non-optimal clarification lowers communication onl
     clarificationAnswered: true,
     clarificationOptimal: false,
     handoverWritten: true,
+    deliverable: { checked: true, passed: true, messages: [] },
   });
   assert.equal(res.rubric.communication, 70);
   assert.ok(res.notes.some((note) => /bukan yang paling tepat/.test(note)));
@@ -96,4 +120,79 @@ test('isBlankWork: generic helper detects an untouched case workbook', () => {
   const snap = { sheet: initial.excel, code: '', word: '', html: '', css: '' };
   assert.equal(isBlankWork('excel', initial, snap), true);
   assert.equal(isBlankWork('excel', initial, { ...snap, sheet: { ...initial.excel, C2: { raw: '10' } } }), false);
+});
+
+test('evaluateExcelChecks: a correct hardcoded value cannot earn formula credit', () => {
+  const result = evaluateExcelChecks(
+    { B2: { raw: '2' }, B3: { raw: '3' }, B5: { raw: '5' } },
+    [{ cell: 'B5', objective: 0, expected: 5, formulaIncludes: ['SUM'], message: 'Gunakan SUM.' }],
+  );
+  assert.equal(result.passed, false);
+  assert.equal(result.results[0].valueOk, true);
+  assert.equal(result.results[0].formulaOk, false);
+  assert.equal(result.rubric.correctness, 100);
+  assert.equal(result.rubric.maintainability, 0);
+});
+
+test('evaluateExcelChecks: function names inside string literals do not satisfy formula requirements', () => {
+  const result = evaluateExcelChecks(
+    { B5: { raw: '="VLOOKUP("' } },
+    [{ cell: 'B5', objective: 0, expected: 'VLOOKUP(', formulaIncludes: ['VLOOKUP'], message: 'Gunakan VLOOKUP.' }],
+  );
+  assert.equal(result.results[0].valueOk, true);
+  assert.equal(result.results[0].formulaOk, false);
+  assert.equal(result.passed, false);
+});
+
+test('evaluateExcelChecks: real nested functions pass and longer names do not match', () => {
+  const sheet = {
+    A1: { raw: '2' },
+    A2: { raw: '3' },
+    B1: { raw: '=if(A1>0; sum(A1:A2); 0)' },
+    B2: { raw: '=SUMIF(A1:A2; ">0"; A1:A2)' },
+  };
+  const nested = evaluateExcelChecks(sheet, [{
+    cell: 'B1', objective: 0, expected: 5, formulaIncludes: ['IF', 'SUM'], requiredPrecedents: ['A1', 'A2'], message: 'Gunakan IF dan SUM.',
+  }]);
+  assert.equal(nested.passed, true);
+  assert.equal(nested.results[0].formulaOk, true);
+
+  const longerName = evaluateExcelChecks(sheet, [{
+    cell: 'B2', objective: 0, expected: 5, formulaIncludes: ['SUM'], message: 'Gunakan SUM.',
+  }]);
+  assert.equal(longerName.results[0].valueOk, true);
+  assert.equal(longerName.results[0].formulaOk, false);
+});
+
+test('evaluateExcelChecks: quoted function text cannot hide a real required function', () => {
+  const result = evaluateExcelChecks(
+    { A1: { raw: '2' }, A2: { raw: '3' }, B1: { raw: '=IF(A1>0; "SUM("; SUM(A1:A2))' } },
+    [{ cell: 'B1', objective: 0, expected: 'SUM(', formulaIncludes: ['SUM'], message: 'Gunakan SUM.' }],
+  );
+  assert.equal(result.results[0].formulaOk, true);
+  assert.equal(result.passed, true);
+});
+
+test('evaluateExcelChecks: mutation must produce the expected business result', () => {
+  const sheet = {
+    B2: { raw: '45000' },
+    B3: { raw: '12000' },
+    B4: { raw: '35000' },
+    B5: { raw: '=SUM(B2:B3)+35000', format: 'rupiah' as const },
+  };
+  const result = evaluateExcelChecks(sheet, [{
+    cell: 'B5',
+    objective: 0,
+    expected: 92000,
+    formulaIncludes: ['SUM'],
+    mutation: { cell: 'B2', delta: 5000, expected: 102000 },
+    format: 'rupiah',
+    message: 'Total harus mengikuti semua input.',
+  }]);
+  assert.equal(result.results[0].valueOk, true);
+  assert.equal(result.results[0].formulaOk, true);
+  assert.equal(result.results[0].mutationOk, false);
+  assert.equal(result.rubric.efficiency, 0);
+  assert.equal(result.rubric.neatness, 100);
+  assert.equal(result.passed, false);
 });
