@@ -148,6 +148,12 @@ export const D8_CASES: CaseFile[] = [
         A18: { raw: 'Total biaya persediaan tahunan' }, B18: { raw: '', format: 'rupiah' },
         A19: { raw: 'Keputusan pemesanan' }, B19: { raw: '' },
       },
+      word: '<h1>Matriks Vendor dan SOP Inbound Gudang</h1><p>Draf awal mencatat keluhan keterlambatan pengiriman. Lengkapi pembobotan, prosedur, dan standar keselamatan.</p>',
+    },
+    wordRequirements: {
+      scale: 'menengah', minWords: 100, requireH1: true, requireH2: true,
+      requireTable: true, minTableRows: 4, requireList: true, requireBold: true,
+      requiredKeywords: ['Matriks pembobotan vendor', 'SLA lead time', 'Prosedur Inbound', 'FIFO', 'FEFO', 'K3'],
     },
     excelChecks: [
       { cell: 'B11', expected: 40, requiredPrecedents: ['B3', 'B6'], mutation: { cell: 'B3', delta: 2500, expected: 50 }, format: 'number', message: 'Permintaan harian adalah kebutuhan tahunan dibagi hari kerja.' },
@@ -172,6 +178,7 @@ export const D8_CASES: CaseFile[] = [
         B18: '=SUM(B16:B17)',
         B19: '=IF(B9>B14;"Stok aman";"Pesan ulang")',
       },
+      word: '<h2>Matriks pembobotan vendor</h2><p>Matriks pembobotan vendor menilai kualitas barang, ketepatan SLA lead time, respons keluhan, dan kepatuhan keselamatan. Bobot mencakup kualitas 30%, ketepatan pengiriman 35%, layanan 20%, serta K3 15%. Vendor yang melampaui ambang dapat dimasukkan daftar utama, sedangkan kinerja rendah memperoleh rencana perbaikan.</p><table><tbody><tr><th>Vendor</th><th>Ketepatan</th><th>Kualitas</th><th>K3</th><th>Keputusan</th></tr><tr><td>Kemas Prima</td><td>92%</td><td>95%</td><td>Baik</td><td>Utama</td></tr><tr><td>Logistik Aman</td><td>88%</td><td>90%</td><td>Baik</td><td>Utama</td></tr><tr><td>Mitra Paku</td><td>74%</td><td>82%</td><td>Cukup</td><td>Perbaikan</td></tr><tr><td>Gudang Jaya</td><td>65%</td><td>78%</td><td>Perlu review</td><td>Cadangan</td></tr></tbody></table><h2>Prosedur Inbound dan K3</h2><ol><li>Petugas pemeriksaan mencocokkan surat jalan, jumlah, kemasan, dan kondisi barang sebelum bongkar.</li><li>Barang rusak dipisahkan, difoto, lalu dicatat pada berita acara sebelum vendor diberi tahu.</li><li>Hasil pemeriksaan dimasukkan ke sistem dan lokasi rak disiapkan menggunakan prinsip <strong>FIFO</strong> atau <strong>FEFO</strong>.</li><li>Pengendalian K3 mewajibkan APD, rambu lalu lintas internal, serta pemeriksaan alat angkut setiap shift.</li></ol><p>Keterlambatan tanpa pemberitahuan memicu penalti SLA sesuai kontrak. Supervisor meninjau ulang kinerja vendor setiap bulan dan menyimpan bukti evaluasi bersama dokumen penerimaan.</p>',
     },
     reputationReward: 15,
     xpReward: 250,

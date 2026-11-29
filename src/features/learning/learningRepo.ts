@@ -15,9 +15,10 @@ import {
   LearningPath,
   Lesson,
 } from './types';
-import { ALL_LESSONS, LEARNING_PATHS, getLessonById } from '../../content/lessons';
+import { ALL_LESSONS, LEARNING_PATHS, getLessonById, getLessonCompetencySkillId } from '../../content/lessons';
+import { LEVELS } from '../../content/levels';
 import { PlayerProfile, ErrorLogItem, SkillReviewState } from '../../types';
-import { currentSkillReadiness, useGameStore } from '../../store/useGameStore';
+import { currentSkillReadiness, MASTERY_THRESHOLD, useGameStore } from '../../store/useGameStore';
 
 const LEGACY_STORAGE_KEY = 'kantorku_learning_progress_v2';
 const STORAGE_KEY_PREFIX = 'kantorku_learning_progress_v3:';
@@ -235,21 +236,26 @@ export class LearningRepository {
   }
 
   public completeLesson(lessonId: string, quizScore?: number): { newlyCompleted: boolean } {
+    const lesson = getLessonById(lessonId);
+    if (!lesson) return { newlyCompleted: false };
     const prev = this.getLessonProgress(lessonId);
     const wasCompleted = prev.completed;
     const measuredScore =
       quizScore === undefined || !Number.isFinite(quizScore)
         ? undefined
         : Math.max(0, Math.min(100, Math.round(quizScore)));
+    const quizRequired = lesson.steps.some((step) => step.type === 'kuis');
+    const passed = !quizRequired || (measuredScore !== undefined && measuredScore >= MASTERY_THRESHOLD);
+    const newlyCompleted = !wasCompleted && passed;
 
     this.state.progress[lessonId] = {
       ...prev,
-      completed: true,
+      completed: wasCompleted || passed,
       quizScore: measuredScore ?? prev.quizScore,
       lastAccessed: new Date().toISOString(),
     };
     this.save();
-    return { newlyCompleted: !wasCompleted };
+    return { newlyCompleted };
   }
 
   public getDueLessonReviews(
@@ -262,7 +268,7 @@ export class LearningRepository {
         review,
         lesson:
           getLessonById(review.sourceId) ??
-          ALL_LESSONS.find((lesson) => lesson.skillId === review.skillId),
+          ALL_LESSONS.find((lesson) => getLessonCompetencySkillId(lesson) === review.skillId),
         readiness: currentSkillReadiness(review, now),
         overdueDays: Math.max(0, Math.ceil((now.getTime() - Date.parse(review.dueAt)) / 86400000)),
       }))
@@ -362,9 +368,10 @@ export class LearningRepository {
     const unresolvedErrors = errorLogs.filter((e) => !e.resolved);
     if (unresolvedErrors.length > 0) {
       const latestError = unresolvedErrors[0];
-      const match = ALL_LESSONS.find(
-        (l) => l.relatedLevels.includes(latestError.levelId) || l.track === latestError.module
-      );
+      const errorLevel = LEVELS.find((level) => level.id === latestError.levelId);
+      const taughtSkills = new Set(errorLevel?.skillsTaught ?? []);
+      const match = ALL_LESSONS.find((lesson) => lesson.relatedLevels.includes(latestError.levelId))
+        ?? ALL_LESSONS.find((lesson) => taughtSkills.has(lesson.skillId));
       if (match) {
         recs.push({
           reason: `Penyembuh Kesalahan: Berdasarkan kesalahan terbaru di level ${latestError.levelTitle}`,

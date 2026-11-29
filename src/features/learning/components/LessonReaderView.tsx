@@ -5,14 +5,18 @@
  * Includes 3 modes, Web Speech API TTS, step progress, notes, instant quizzes, and mini-editor.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Lesson, LearningMode, FontSizeSetting } from '../types';
 import { learningRepo } from '../learningRepo';
 import { isQuizAnswerCorrect, scoreQuiz } from '../quizScoring';
 import { InteractiveMiniEditor } from './InteractiveMiniEditor';
+import { CHARACTERS } from '../../../data/characters';
 import { CharacterAvatar } from '../../../components/character/CharacterAvatar';
+import { useCharacterSpeech } from '../../../components/character/CharacterSpeechControls';
+import { characterSpeech } from '../../../services/characterSpeech';
 import { sound } from '../../../services/sound';
-import { useGameStore } from '../../../store/useGameStore';
+import { MASTERY_THRESHOLD, useGameStore } from '../../../store/useGameStore';
+import { getLessonCompetencySkillId } from '../../../content/lessons';
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,14 +37,10 @@ import {
   Check,
   AlertCircle,
   Award,
+  Square,
 } from 'lucide-react';
 
-const LESSON_COMPETENCY_SKILL: Record<Lesson['track'], string> = {
-  excel: 'D1-SKILL-01',
-  word: 'D2-SKILL-01',
-  coding: 'D5-SKILL-01',
-  web: 'D5-SKILL-02',
-};
+const LESSON_PASS_THRESHOLD = MASTERY_THRESHOLD;
 
 interface LessonReaderViewProps {
   lesson: Lesson;
@@ -57,6 +57,10 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   onOpenLevel,
   onOpenCaseFile,
 }) => {
+  const { ownerId: speechOwnerId, snapshot: speechSnapshot, enabled: speechEnabled, masterVolume: speechMasterVolume, play: playSpeech, stop: stopSpeech } = useCharacterSpeech();
+  const speechTextId = useId();
+  const speechStatusId = useId();
+  const genericSpeechRef = useRef<SpeechSynthesisUtterance | null>(null);
   const [learningState, setLearningState] = useState(learningRepo.getState());
   const progress = learningRepo.getLessonProgress(lesson.id);
 
@@ -83,6 +87,36 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   // Mandiri Mode Collapsible Accordion State
   const [mandiriExpanded, setMandiriExpanded] = useState<boolean>(false);
 
+  const introCharacter = lesson.characterIntro ? CHARACTERS[lesson.characterIntro.characterId] : null;
+  const introDialogue = lesson.characterIntro?.dialogue ?? '';
+  const showCharacterIntro = Boolean(
+    introCharacter && learningState.showCharacterIntros && currentStep === 0
+  );
+  const introIsSpeaking = Boolean(introCharacter)
+    && speechSnapshot.ownerId === speechOwnerId
+    && speechSnapshot.speaking
+    && speechSnapshot.characterId === introCharacter?.id
+    && speechSnapshot.text === introDialogue.trim();
+  const canPlayIntro = Boolean(introCharacter)
+    && speechSnapshot.supported
+    && speechEnabled
+    && !speechSnapshot.muted
+    && Boolean(introDialogue.trim())
+    && !introIsSpeaking;
+  const introSpeechStatus = !introCharacter
+    ? 'Pelajaran ini tidak memiliki narasi karakter.'
+    : !speechSnapshot.supported
+      ? (speechSnapshot.explanation ?? 'Narasi suara tidak didukung peramban ini.')
+      : !speechEnabled
+        ? 'Narasi suara karakter dinonaktifkan di pengaturan.'
+        : speechSnapshot.muted
+          ? 'Narasi suara karakter sedang dibisukan.'
+          : introIsSpeaking
+            ? `${introCharacter.name} sedang membacakan catatan pembuka.`
+            : speechSnapshot.error
+              ? 'Narasi gagal diputar. Silakan coba lagi.'
+              : 'Narasi catatan pembuka siap diputar.';
+
   useEffect(() => {
     const unsub = learningRepo.subscribe(() => {
       setLearningState({ ...learningRepo.getState() });
@@ -95,10 +129,46 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   }, [lesson.id, currentStep]);
 
   useEffect(() => {
-    if (!('speechSynthesis' in window)) {
-      setSpeechSupported(false);
-    }
+    setSpeechSupported(
+      'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function'
+    );
   }, []);
+
+  useEffect(() => {
+    setIsSpeaking(false);
+    setSpeechWarning(null);
+    return () => {
+      const utterance = genericSpeechRef.current;
+      genericSpeechRef.current = null;
+      if (utterance) {
+        utterance.onend = null;
+        utterance.onerror = null;
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [lesson.id, currentStep]);
+
+  useEffect(() => {
+    stopSpeech();
+  }, [lesson.id, introCharacter?.id, introDialogue, showCharacterIntro, stopSpeech]);
+
+  useEffect(() => {
+    if (speechSnapshot.speaking) setIsSpeaking(false);
+  }, [speechSnapshot.speaking]);
+
+  useEffect(() => {
+    const utterance = genericSpeechRef.current;
+    if (!utterance) return;
+    if (!speechSnapshot.muted) {
+      utterance.volume = speechMasterVolume;
+      return;
+    }
+    genericSpeechRef.current = null;
+    utterance.onend = null;
+    utterance.onerror = null;
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+  }, [speechSnapshot.muted, speechMasterVolume]);
 
   const totalSteps = lesson.steps.length;
   const activeStep = lesson.steps[currentStep] || lesson.steps[0];
@@ -111,6 +181,20 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
       ? Object.fromEntries(activeStep.questions.map((question) => [question.id, quizAnswers[`${currentStep}:${question.id}`]]))
       : {};
 
+  const retryActiveQuiz = () => {
+    setQuizScores((previous) => {
+      const next = { ...previous };
+      delete next[currentStep];
+      return next;
+    });
+    setQuizAnswers((previous) => {
+      const next = { ...previous };
+      activeStep.type === 'kuis' && activeStep.questions.forEach((question) => delete next[`${currentStep}:${question.id}`]);
+      return next;
+    });
+    setQuizCompletionWarning(null);
+  };
+
   const submitActiveQuiz = () => {
     if (activeStep.type !== 'kuis' || isActiveQuizSubmitted) return;
     const allAnswered = activeStep.questions.every((question) => {
@@ -120,7 +204,7 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
     if (!allAnswered) return;
     const score = scoreQuiz(activeStep.questions, activeQuizAnswers);
     setQuizScores((previous) => ({ ...previous, [currentStep]: score }));
-    useGameStore.getState().recordSkillReview(LESSON_COMPETENCY_SKILL[lesson.track], lesson.id, score);
+    useGameStore.getState().recordSkillReview(getLessonCompetencySkillId(lesson), lesson.id, score);
     sound.playClick();
   };
 
@@ -144,6 +228,13 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
         ? Math.round(measuredScores.reduce((total, score) => total + score, 0) / measuredScores.length)
         : undefined;
       const { newlyCompleted } = learningRepo.completeLesson(lesson.id, quizScore);
+      if (quizScore !== undefined && quizScore < LESSON_PASS_THRESHOLD) {
+        const retryStep = quizStepIndexes.find((stepIndex) => (quizScores[stepIndex] ?? 0) < LESSON_PASS_THRESHOLD)
+          ?? quizStepIndexes[0];
+        setQuizCompletionWarning(`Rata-rata kuis ${quizScore}% belum mencapai ${LESSON_PASS_THRESHOLD}%. Pelajaran belum selesai; ulangi kuis yang perlu diperbaiki.`);
+        if (retryStep !== undefined) setCurrentStep(retryStep);
+        return;
+      }
       setQuizCompletionWarning(null);
       if (newlyCompleted) {
         sound.playSuccess();
@@ -162,13 +253,23 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
 
   // Text-To-Speech Reader using Web Speech API
   const handleToggleSpeech = () => {
-    if (!('speechSynthesis' in window)) {
+    if (speechSnapshot.muted || speechMasterVolume === 0) return;
+    if (!('speechSynthesis' in window) || typeof window.SpeechSynthesisUtterance !== 'function') {
       setSpeechWarning('Peramban web ini tidak mendukung fitur Web Speech API suara.');
       return;
     }
 
+    // Character narration and the generic lesson reader share one browser speech queue.
+    characterSpeech.cancel();
+
     if (isSpeaking) {
-      window.speechSynthesis.cancel();
+      const utterance = genericSpeechRef.current;
+      genericSpeechRef.current = null;
+      if (utterance) {
+        utterance.onend = null;
+        utterance.onerror = null;
+        window.speechSynthesis.cancel();
+      }
       setIsSpeaking(false);
       return;
     }
@@ -187,6 +288,7 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
 
     const utterance = new SpeechSynthesisUtterance(textToRead);
     utterance.rate = learningState.voiceRate || 1.0;
+    utterance.volume = speechMasterVolume;
 
     // Pick Indonesian voice if available
     const voices = window.speechSynthesis.getVoices();
@@ -198,9 +300,17 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
       utterance.lang = 'id-ID';
     }
 
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => {
+    genericSpeechRef.current = utterance;
+    utterance.onend = () => {
+      if (genericSpeechRef.current !== utterance) return;
+      genericSpeechRef.current = null;
       setIsSpeaking(false);
+    };
+    utterance.onerror = (event) => {
+      if (genericSpeechRef.current !== utterance) return;
+      genericSpeechRef.current = null;
+      setIsSpeaking(false);
+      if (event.error === 'canceled' || event.error === 'interrupted') return;
       setSpeechWarning('Gagal memutar audio TTS suara bahasa Indonesia.');
     };
 
@@ -279,14 +389,17 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
               <button
                 type="button"
                 onClick={handleToggleSpeech}
-                className={`p-2 rounded-xl border transition cursor-pointer ${
+                disabled={speechSnapshot.muted && !isSpeaking}
+                aria-label={isSpeaking ? 'Hentikan pembacaan pelajaran' : 'Bacakan pelajaran dengan TTS Indonesia'}
+                aria-pressed={isSpeaking}
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center p-2 rounded-xl border transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
                   isSpeaking
                     ? 'bg-amber-100 border-amber-300 text-amber-800 animate-pulse'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
                 }`}
                 title={isSpeaking ? 'Hentikan Pembacaan' : 'Bacakan Pelajaran (TTS Indonesia)'}
               >
-                {isSpeaking ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                {isSpeaking ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
               </button>
             )}
 
@@ -465,15 +578,59 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
       )}
 
       {/* Character Introduction Dialog */}
-      {lesson.characterIntro && learningState.showCharacterIntros && currentStep === 0 && (
+      {showCharacterIntro && introCharacter && lesson.characterIntro && (
         <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200/80 shadow-xs flex items-start gap-3 animate-in fade-in duration-300">
-          <CharacterAvatar id={lesson.characterIntro.characterId} size="md" />
-          <div className="flex-1">
-            <div className="text-xs font-bold text-emerald-950 uppercase">
-              Catatan Pembuka {lesson.characterIntro.characterId.toUpperCase()}
+          <CharacterAvatar id={lesson.characterIntro.characterId} size="md" speaking={introIsSpeaking} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-emerald-950 uppercase">
+                Catatan Pembuka {introCharacter.name}
+              </div>
+              <div
+                role="group"
+                aria-label={`Kontrol narasi catatan pembuka ${introCharacter.name}`}
+                className="flex items-center gap-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const utterance = genericSpeechRef.current;
+                    genericSpeechRef.current = null;
+                    if (utterance) {
+                      utterance.onend = null;
+                      utterance.onerror = null;
+                      window.speechSynthesis.cancel();
+                    }
+                    setIsSpeaking(false);
+                    playSpeech(introDialogue, introCharacter.voicePreset, introCharacter.id);
+                  }}
+                  disabled={!canPlayIntro}
+                  aria-label={`Putar narasi catatan pembuka ${introCharacter.name}`}
+                  aria-describedby={`${speechTextId} ${speechStatusId}`}
+                  title={introSpeechStatus}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-white/80 px-3 text-[11px] font-bold text-emerald-800 transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Putar
+                </button>
+                <button
+                  type="button"
+                  onClick={stopSpeech}
+                  disabled={!introIsSpeaking}
+                  aria-label={`Hentikan narasi catatan pembuka ${introCharacter.name}`}
+                  aria-describedby={`${speechTextId} ${speechStatusId}`}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white/80 px-3 text-[11px] font-bold text-rose-700 transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  Stop
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-emerald-900 mt-1 italic">
+            <p id={speechTextId} className="text-xs text-emerald-900 mt-1 italic">
               "{lesson.characterIntro.dialogue}"
+            </p>
+            <p id={speechStatusId} role="status" aria-live="polite" className="sr-only">
+              {introSpeechStatus}
             </p>
             <div className="mt-2 text-[11px] font-semibold text-emerald-800 bg-white/80 p-2 rounded-lg border border-emerald-300/40">
               💡 Saran: {lesson.characterIntro.tip}
@@ -569,8 +726,8 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                 Jawaban tersimpan sebagai bukti mastery dan jadwal retrieval. Mengulang tidak menambah XP.
               </div>
               {isActiveQuizSubmitted && (
-                <div className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                  Skor kuis: {activeQuizScore}%
+                <div className={`text-xs font-bold border rounded-xl px-3 py-2 ${activeQuizScore >= LESSON_PASS_THRESHOLD ? 'text-emerald-800 bg-emerald-50 border-emerald-200' : 'text-rose-800 bg-rose-50 border-rose-200'}`}>
+                  Skor kuis: {activeQuizScore}%{activeQuizScore < LESSON_PASS_THRESHOLD ? ' — belum lulus' : ''}
                 </div>
               )}
             </div>
@@ -679,18 +836,7 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuizScores((previous) => {
-                      const next = { ...previous };
-                      delete next[currentStep];
-                      return next;
-                    });
-                    setQuizAnswers((previous) => {
-                      const next = { ...previous };
-                      activeStep.questions.forEach((question) => delete next[`${currentStep}:${question.id}`]);
-                      return next;
-                    });
-                  }}
+                  onClick={retryActiveQuiz}
                   className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
                 >
                   Ulangi Kuis

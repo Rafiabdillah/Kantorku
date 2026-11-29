@@ -147,6 +147,12 @@ export const D10_CASES: CaseFile[] = [
         A18: { raw: 'Gaji bersih bulan reguler' }, B18: { raw: '', format: 'rupiah' },
         A19: { raw: 'Selisih lembur yang harus dibayar' }, B19: { raw: '', format: 'rupiah' },
       },
+      word: '<h1>Draf SOP Kontrak Kerja PKWT</h1><p>Draf lama masih memuat ketentuan yang perlu dikoreksi. Lengkapi klausul, kompensasi, dan prosedur sanksi.</p>',
+    },
+    wordRequirements: {
+      scale: 'menengah', minWords: 120, requireH1: true, requireH2: true,
+      requireTable: true, minTableRows: 3, requireList: true, requireBold: true,
+      requiredKeywords: ['PKWT', 'masa percobaan', 'uang kompensasi', 'Model SBI', 'Masa berlaku SP', 'hak cuti'],
     },
     excelChecks: [
       { cell: 'B12', expected: 30000, formulaIncludes: ['ROUND'], requiredPrecedents: ['B3', 'B4'], mutation: { cell: 'B3', delta: 173000, expected: 31000 }, format: 'rupiah', message: 'Upah per jam menggunakan upah bulanan dibagi 173.' },
@@ -169,6 +175,7 @@ export const D10_CASES: CaseFile[] = [
         B18: '=B3+B15-B17',
         B19: '=B15-B10',
       },
+      word: '<h2>Klausula PKWT</h2><p>Setiap perjanjian PKWT mencantumkan jabatan, lokasi kerja, jangka waktu, upah, serta alasan hubungan kerja bersifat tertentu. <strong>Masa percobaan dilarang</strong>; pekerja memperoleh status dan upah penuh sejak hari pertama. Pemutusan hubungan kerja sebelum berakhirnya perjanjian mengikuti ketentuan uang kompensasi dan mekanisme yang disepakati secara tertulis.</p><h2>Hak dan Kewajiban Pekerja</h2><ul><li>Pekerja menerima upah tepat waktu, rincian slip gaji, serta akses program jaminan sosial yang berlaku.</li><li>Hak cuti, istirahat, dan keselamatan kerja diatur dalam peraturan perusahaan serta perjanjian kerja.</li><li>Perusahaan menyediakan pembinaan, sarana kerja yang aman, dan saluran pengaduan tanpa balas dendam.</li></ul><h2>Sanksi Berjenjang</h2><p>Model SBI digunakan untuk mencatat bukti, tanggapan pekerja, dan keputusan pengawas secara konsisten. Sanksi diberikan secara bertahap setelah pemeriksaan yang adil, bukan langsung pada pelanggaran pertama.</p><table><tbody><tr><th>Tahap</th><th>Pemicu</th><th>Tindakan</th><th>Masa berlaku SP</th></tr><tr><td>SP 1</td><td>Pelanggaran ringan pertama</td><td>Peringatan tertulis dan pembinaan</td><td>Sesuai peraturan perusahaan</td></tr><tr><td>SP 2</td><td>Pengulangan setelah SP 1</td><td>Peringatan kedua dan evaluasi supervisor</td><td>Sesuai peraturan perusahaan</td></tr><tr><td>SP 3</td><td>Pengulangan setelah SP 2</td><td>Peringatan ketiga dan proses hubungan industrial</td><td>Sesuai peraturan perusahaan</td></tr></tbody></table><p>Surat peringatan menyebutkan peristiwa, aturan, kesempatan tanggapan, serta masa berlaku SP. Arsip disimpan terbatas dan hanya dapat diakses pihak yang berwenang. Sebelum PHK, perusahaan wajib memeriksa koreksi, mitigasi, dan proses pertimbangan yang sesuai peraturan ketenagakerjaan.</p>',
     },
     reputationReward: 15,
     xpReward: 250,

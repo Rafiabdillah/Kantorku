@@ -1,46 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import initSqlJs, { Database } from 'sql.js';
+import initSqlJs, { SqlJsStatic } from 'sql.js';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { D4_SQL_CONSTANTS } from '../../content/skills/d4-data-sql/constants';
 import { D4_SQL_PRACTICE_EXERCISES } from '../../content/skills/d4-data-sql/quizzes';
+import {
+  assertReadOnlySelect,
+  createPracticeDatabase,
+  normalizeSqlResult,
+  sqlResultsMatch,
+} from '../../content/skills/d4-data-sql/sqlPractice';
 
 interface SqlPracticeEngineProps {
   onComplete: (result: { score: number }) => void;
+  exerciseIds?: readonly string[];
 }
 
-const PRACTICE_QUERIES = D4_SQL_PRACTICE_EXERCISES;
+const ALL_PRACTICE_EXERCISES = D4_SQL_PRACTICE_EXERCISES;
 
-function normalizeResult(database: Database, sql: string) {
-  const statement = database.prepare(sql);
-  const columns = statement.getColumnNames();
-  const values: unknown[][] = [];
-  while (statement.step()) values.push(statement.get());
-  statement.free();
-  return { columns, values: values.map((row) => [...row]) };
-}
-
-export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete }) => {
-  const [database, setDatabase] = useState<Database | null>(null);
+export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete, exerciseIds }) => {
+  const practiceExercises = exerciseIds
+    ? exerciseIds.flatMap((id) => {
+      const exercise = ALL_PRACTICE_EXERCISES.find((item) => item.id === id);
+      return exercise ? [exercise] : [];
+    })
+    : ALL_PRACTICE_EXERCISES;
+  const [sqlEngine, setSqlEngine] = useState<SqlJsStatic | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exerciseIndex, setExerciseIndex] = useState(0);
   const [sql, setSql] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [scores, setScores] = useState<boolean[]>([false, false, false]);
+  const [scores, setScores] = useState<boolean[]>(() => practiceExercises.map(() => false));
 
   useEffect(() => {
     let active = true;
     initSqlJs({ locateFile: () => wasmUrl })
       .then((SQL) => {
         if (!active) return;
-        const db = new SQL.Database();
-        db.run('CREATE TABLE sales (sale_id INTEGER PRIMARY KEY, sale_date TEXT NOT NULL, product TEXT NOT NULL, amount INTEGER NOT NULL, region TEXT NOT NULL);');
-        db.run('CREATE TABLE products (product_id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);');
-        D4_SQL_CONSTANTS.sales.forEach((sale) => {
-          db.run('INSERT INTO sales (sale_date, product, amount, region) VALUES (?, ?, ?, ?)', [sale.saleDate, sale.product, sale.amount, sale.region]);
-        });
-        D4_SQL_CONSTANTS.products.forEach((product) => db.run('INSERT INTO products (name) VALUES (?)', [product]));
-        setDatabase(db);
+        setSqlEngine(SQL);
         setLoading(false);
       })
       .catch((reason) => {
@@ -49,40 +46,47 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
           setLoading(false);
         }
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const exercise = PRACTICE_QUERIES[exerciseIndex];
+  const exercise = practiceExercises[exerciseIndex];
 
   const runCheck = () => {
-    if (!database) return;
+    if (!sqlEngine || !exercise) return;
     setError(null);
     setFeedback(null);
     if (!sql.trim()) {
       setFeedback('Tulis kueri dulu');
       return;
     }
+    const keyDatabase = createPracticeDatabase(sqlEngine);
+    const studentDatabase = createPracticeDatabase(sqlEngine);
     try {
-      const key = normalizeResult(database, exercise.answer);
-      const student = normalizeResult(database, sql);
-      const sameColumns = JSON.stringify(key.columns) === JSON.stringify(student.columns);
-      const sameValues = JSON.stringify(key.values) === JSON.stringify(student.values);
-      if (sameColumns && sameValues) {
+      assertReadOnlySelect(sql);
+      const key = normalizeSqlResult(keyDatabase, exercise.answer);
+      const student = normalizeSqlResult(studentDatabase, sql);
+      if (sqlResultsMatch(key, student, 'requiredColumns' in exercise ? exercise.requiredColumns : undefined)) {
         const nextScores = [...scores];
         nextScores[exerciseIndex] = true;
         setScores(nextScores);
         const passed = nextScores.filter(Boolean).length;
         setFeedback(`Benar. Hasil kueri sama dengan kunci, dengan ${key.values.length} baris dan ${key.columns.length} kolom.`);
-        if (passed === PRACTICE_QUERIES.length) onComplete({ score: 100 });
+        if (passed === practiceExercises.length) onComplete({ score: 100 });
       } else {
         setFeedback('Belum sama. Bandingkan kolom, urutan baris, dan agregasi hasil kueri dengan instruksi latihan.');
       }
     } catch (reason) {
       setFeedback(reason instanceof Error ? `Kueri gagal dijalankan: ${reason.message}` : 'Kueri gagal dijalankan.');
+    } finally {
+      keyDatabase.close();
+      studentDatabase.close();
     }
   };
 
   if (loading) return <div className="p-4 text-xs font-bold text-slate-600">Memuat mesin SQLite lokal dan data latihan...</div>;
+  if (practiceExercises.length === 0) return <div role="alert" className="p-4 text-xs font-bold text-rose-700">Latihan SQL ini belum memiliki skenario.</div>;
 
   return (
     <div className="space-y-3">
@@ -91,11 +95,11 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
           <div className="text-xs font-black text-slate-900">Latihan SQL Ketik</div>
           <div className="text-[11px] text-slate-500">{D4_SQL_CONSTANTS.sales.length} baris lokal, tanpa jaringan</div>
         </div>
-        <div className="text-[11px] font-bold text-slate-700">{scores.filter(Boolean).length}/{PRACTICE_QUERIES.length} lulus</div>
+        <div className="text-[11px] font-bold text-slate-700">{scores.filter(Boolean).length}/{practiceExercises.length} lulus</div>
       </div>
       {error && <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">{error}</div>}
-      <div className="grid grid-cols-3 gap-2">
-        {PRACTICE_QUERIES.map((item, index) => (
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {practiceExercises.map((item, index) => (
           <button key={item.title} type="button" onClick={() => { setExerciseIndex(index); setSql(''); setFeedback(null); }} className={`p-2 rounded-xl text-left text-[11px] border ${exerciseIndex === index ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
             {index + 1}. {item.title} {scores[index] ? '✓' : ''}
           </button>

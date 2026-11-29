@@ -7,13 +7,14 @@
 
 import React, { useState, useEffect } from 'react';
 import { useGameStore } from '../../../store/useGameStore';
-import { ALL_SKILLS } from '../../../content/skills';
+import { ALL_SKILLS, getSkillById } from '../../../content/skills';
 import {
   ALL_LESSONS,
   LEARNING_PATHS,
   GLOSSARY_TERMS,
   CHEAT_SHEETS,
   getLessonById,
+  getLessonCompetencySkillId,
 } from '../../../content/lessons';
 import { Lesson, LearningPath, GlossaryTerm, CheatSheet } from '../types';
 import { learningRepo } from '../learningRepo';
@@ -68,6 +69,7 @@ export const LearningCenterView: React.FC = () => {
   const [selectedCheatSheet, setSelectedCheatSheet] = useState<CheatSheet>(CHEAT_SHEETS[0]);
   const [showCustomPathModal, setShowCustomPathModal] = useState<boolean>(false);
   const [selectedTrackFilter, setSelectedTrackFilter] = useState<string>('semua');
+  const [selectedDomainFilter, setSelectedDomainFilter] = useState<string>('semua');
 
   useEffect(() => {
     const unsub = learningRepo.subscribe(() => {
@@ -79,10 +81,14 @@ export const LearningCenterView: React.FC = () => {
   useEffect(() => {
     if (activeLearningLessonId) {
       setActiveLessonId(activeLearningLessonId);
+    } else {
+      setActiveLessonId(null);
+      setInitialStepIndex(0);
     }
   }, [activeLearningLessonId]);
 
   const openLesson = (lessonId: string, stepIdx = 0) => {
+    if (!getLessonById(lessonId)) return;
     sound.playClick();
     setActiveLessonId(lessonId);
     setInitialStepIndex(stepIdx);
@@ -124,12 +130,7 @@ export const LearningCenterView: React.FC = () => {
   const getReviewLesson = (sourceId: string, skillId: string) => {
     const sourceLesson = getLessonById(sourceId);
     if (sourceLesson) return sourceLesson;
-    const track = skillId === 'D1-SKILL-01' ? 'excel'
-      : skillId === 'D2-SKILL-01' ? 'word'
-        : skillId === 'D5-SKILL-01' ? 'coding'
-          : skillId === 'D5-SKILL-02' ? 'web' : undefined;
-    return ALL_LESSONS.find((lesson) => lesson.skillId === skillId)
-      ?? ALL_LESSONS.find((lesson) => lesson.track === track);
+    return ALL_LESSONS.find((lesson) => getLessonCompetencySkillId(lesson) === skillId);
   };
 
   const openReview = (sourceId: string, skillId: string) => {
@@ -153,16 +154,23 @@ export const LearningCenterView: React.FC = () => {
     return matchesCat && matchesQuery;
   });
 
-  // Filtered lessons
+  // Filtered lessons from the canonical combined registry.
+  const lessonTracks = [...new Set(ALL_LESSONS.map((lesson) => lesson.track))];
+  const lessonDomains = [...new Set(ALL_LESSONS.flatMap((lesson) => {
+    const domain = getSkillById(getLessonCompetencySkillId(lesson))?.domain;
+    return domain ? [domain] : [];
+  }))].sort();
   const filteredLessons = ALL_LESSONS.filter((l) => {
     const matchesTrack = selectedTrackFilter === 'semua' || l.track === selectedTrackFilter;
+    const matchesDomain = selectedDomainFilter === 'semua'
+      || getSkillById(getLessonCompetencySkillId(l))?.domain === selectedDomainFilter;
     const q = searchQuery.toLowerCase();
     const matchesQuery =
       !q ||
       l.title.toLowerCase().includes(q) ||
       l.skillId.toLowerCase().includes(q) ||
       l.objectives.some((o) => o.toLowerCase().includes(q));
-    return matchesTrack && matchesQuery;
+    return matchesTrack && matchesDomain && matchesQuery;
   });
 
   // Quick refresher lessons (3 mins)
@@ -596,22 +604,45 @@ export const LearningCenterView: React.FC = () => {
               />
             </div>
 
-            {/* Track filter pills */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {['semua', 'excel', 'word', 'web', 'coding'].map((track) => (
-                <button
-                  key={track}
-                  type="button"
-                  onClick={() => setSelectedTrackFilter(track)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition capitalize cursor-pointer ${
-                    selectedTrackFilter === track
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {track}
-                </button>
-              ))}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-500 mr-1">Track</span>
+                {['semua', ...lessonTracks].map((track) => (
+                  <button
+                    key={track}
+                    type="button"
+                    aria-pressed={selectedTrackFilter === track}
+                    onClick={() => setSelectedTrackFilter(track)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition capitalize cursor-pointer ${
+                      selectedTrackFilter === track
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {track}
+                  </button>
+                ))}
+              </div>
+              {lessonDomains.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 mr-1">Domain</span>
+                  {['semua', ...lessonDomains].map((domain) => (
+                    <button
+                      key={domain}
+                      type="button"
+                      aria-pressed={selectedDomainFilter === domain}
+                      onClick={() => setSelectedDomainFilter(domain)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        selectedDomainFilter === domain
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {domain}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -619,6 +650,7 @@ export const LearningCenterView: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredLessons.map((l) => {
               const isCompleted = learningState.progress[l.id]?.completed;
+              const domain = getSkillById(l.skillId)?.domain;
               return (
                 <div
                   key={l.id}
@@ -626,10 +658,17 @@ export const LearningCenterView: React.FC = () => {
                   className="group p-5 bg-white rounded-3xl border border-slate-200/80 hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
                 >
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">
-                        {l.track} • TIER {l.tier}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {domain && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                            {domain}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">
+                          {l.track} • TIER {l.tier}
+                        </span>
+                      </div>
                       {isCompleted && (
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-700 text-white flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3" /> Selesai

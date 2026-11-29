@@ -1,4 +1,41 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { TIERS } from '../../src/types';
+
+async function seedD12Readiness(page: Page, tier: 2 | 3): Promise<void> {
+  await page.evaluate(({ tier, minXp, skillIds }) => {
+    const envelope = JSON.parse(localStorage.getItem('kantorku_game_storage_v1') || '{}');
+    const profileId = envelope.state.activeProfileId;
+    const skillMastery = { ...(envelope.state.profile.skillMastery ?? {}) };
+    const reviewBySkillId = { ...(envelope.state.profile.reviewBySkillId ?? {}) };
+    for (const skillId of skillIds) {
+      skillMastery[skillId] = 100;
+      reviewBySkillId[skillId] = {
+        skillId, sourceId: skillId.replace('SKILL', 'LEVEL'), score: 100, readiness: 100,
+        attempts: 1, lapses: 0, intervalDays: 1, lastAttemptAt: '2026-11-01T08:00:00.000Z',
+        dueAt: '2099-01-01T00:00:00.000Z', variantIndex: 1,
+      };
+    }
+    const profile = {
+      ...envelope.state.profile,
+      hasCompletedOnboarding: true,
+      currentTier: tier,
+      xp: Math.max(minXp, envelope.state.profile.xp ?? 0),
+      skillMastery,
+      reviewBySkillId,
+    };
+    envelope.state.profile = profile;
+    envelope.state.progressByProfileId[profileId] = {
+      ...envelope.state.progressByProfileId[profileId], profile,
+    };
+    localStorage.setItem('kantorku_game_storage_v1', JSON.stringify(envelope));
+  }, {
+    tier,
+    minXp: TIERS[tier].minXp,
+    skillIds: tier === 3 ? ['D12-SKILL-01', 'D12-SKILL-02'] : ['D12-SKILL-01'],
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Peta Keterampilan Profesional' })).toBeVisible();
+}
 
 test.describe('KantorKu F7: Skills S0 E2E Acceptance Suite', () => {
   test('Skills S0 Full Flow: Viewports, 17 Domains, 16 Roles, D12 Practice, and Persistence', async ({ page }) => {
@@ -122,7 +159,10 @@ test.describe('KantorKu F7: Skills S0 E2E Acceptance Suite', () => {
     await page.getByRole('button', { name: 'Tutup Latihan ✕' }).click();
     await page.waitForTimeout(200);
 
+    await seedD12Readiness(page, 2);
+
     // Level 2: Simulation Engine
+    await page.locator('[data-domain-id="D12"]').click();
     const startLvl2Btn = page.getByRole('button', { name: 'Mulai Latihan' }).nth(1);
     await startLvl2Btn.click();
     await page.waitForTimeout(300);
@@ -208,11 +248,16 @@ test.describe('KantorKu F7: Skills S0 E2E Acceptance Suite', () => {
     await sqlEditor.fill("SELECT sale_date, product, amount FROM sales WHERE sale_date >= '2026-01-01' AND sale_date < '2026-02-01' ORDER BY sale_date ASC");
     await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
     await expect(page.getByText(/Benar\. Hasil kueri sama dengan kunci/)).toBeVisible();
+
+    await sqlEditor.fill('PRAGMA query_only = OFF');
+    await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
+    await expect(page.getByText(/hanya menerima satu kueri SELECT atau WITH/i)).toBeVisible();
   });
 
   test('Advanced quiz blank submission fails', async ({ page }) => {
     await page.goto('/?autostart=1&view=skills-map');
     await page.waitForLoadState('domcontentloaded');
+    await seedD12Readiness(page, 3);
 
     await page.locator('[data-domain-id="D12"]').click();
     await page.getByRole('button', { name: 'Mulai Latihan' }).nth(2).click();

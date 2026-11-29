@@ -1,9 +1,11 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useSyncExternalStore } from 'react';
 import { useSettings } from './useSettings';
 import { SETTING_SECTIONS, SETTINGS_REGISTRY, SETTING_PRESETS } from './registry';
 import { SettingDef, SettingSectionId, PresetId, UserProfileMeta } from './types';
 import { useGameStore } from '../../store/useGameStore';
 import { sound } from '../../services/sound';
+import { characterSpeech, getCharacterSpeechVoiceQuality, isIndonesianVoice } from '../../services/characterSpeech';
+import { CHARACTERS } from '../../data/characters';
 import { parseSaveFileJson, suggestSaveFileName } from '../../services/saveFile';
 import { BrandLogoIcon } from '../../components/brand/BrandLogo';
 import {
@@ -15,6 +17,7 @@ import {
   User,
   Palette,
   Volume2,
+  Square,
   Globe,
   GraduationCap,
   MessageSquare,
@@ -40,6 +43,8 @@ import {
   Info,
   Undo2,
 } from 'lucide-react';
+
+const SETTINGS_VOICE_PREVIEW_OWNER = 'settings-character-voice-preview';
 
 const ICON_MAP: Record<string, React.ReactNode> = {
   User: <User className="w-4 h-4" />,
@@ -85,6 +90,49 @@ export const SettingsCenter: React.FC = () => {
     exportSettings,
     importSettings,
   } = useSettings();
+
+  const speechSnapshot = useSyncExternalStore(
+    characterSpeech.subscribe,
+    characterSpeech.getSnapshot,
+    characterSpeech.getSnapshot
+  );
+  const rankedSpeechVoices = useMemo(() => (
+    [...speechSnapshot.voices].sort((a, b) => (
+      getCharacterSpeechVoiceQuality(b).rank - getCharacterSpeechVoiceQuality(a).rank
+    ))
+  ), [speechSnapshot.voices]);
+  const selectedVoiceQuality = speechSnapshot.selectedVoice
+    ? getCharacterSpeechVoiceQuality(speechSnapshot.selectedVoice)
+    : null;
+  const usesLocalIndonesianVoice = Boolean(
+    speechSnapshot.selectedVoice
+    && isIndonesianVoice(speechSnapshot.selectedVoice)
+    && selectedVoiceQuality?.quality === 'local'
+  );
+  const isVoicePreviewSpeaking = speechSnapshot.speaking
+    && speechSnapshot.ownerId === SETTINGS_VOICE_PREVIEW_OWNER;
+  const canPreviewVoice = speechSnapshot.supported
+    && settings.audio_character_speech_enabled !== false
+    && !speechSnapshot.muted;
+  const voiceHelpText = speechSnapshot.neuralAudioAvailable
+    ? 'Narasi utama memakai klip neural Indonesia per karakter dari Microsoft Edge Read Aloud yang dibundel bersama aplikasi. Teks tanpa klip memakai suara cadangan perangkat; pemutaran klip tidak mengirim teks tugas ke internet.'
+    : speechSnapshot.explanation ?? (
+      usesLocalIndonesianVoice
+        ? 'Voice lokal cenderung sintetis. Klip neural belum tersedia di perangkat ini, jadi narasi memakai suara perangkat.'
+        : 'Daftar suara dibaca langsung dari perangkat ini. Pilih “Coba suara” untuk mendengarkan pratinjau tanpa memutar otomatis.'
+    );
+
+  useEffect(() => {
+    characterSpeech.setEnabled(settings.audio_character_speech_enabled !== false);
+    characterSpeech.setPreferredVoiceUri(
+      typeof settings.audio_character_voice_uri === 'string' ? settings.audio_character_voice_uri : ''
+    );
+  }, [settings.audio_character_speech_enabled, settings.audio_character_voice_uri]);
+
+  useEffect(() => {
+    characterSpeech.refreshVoices();
+    return () => characterSpeech.stop(SETTINGS_VOICE_PREVIEW_OWNER);
+  }, []);
 
   const [activeSectionId, setActiveSectionId] = useState<SettingSectionId>('profile');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -258,6 +306,27 @@ export const SettingsCenter: React.FC = () => {
     } else {
       setPinPromptModal({ ...pinPromptModal, error: res.error || 'PIN tidak sesuai.' });
     }
+  };
+
+  const handleCharacterVoiceChange = (voiceUri: string) => {
+    sound.playClick();
+    characterSpeech.setPreferredVoiceUri(voiceUri);
+    set('audio_character_voice_uri', voiceUri);
+  };
+
+  const handleCharacterVoicePreview = () => {
+    sound.playClick();
+    if (isVoicePreviewSpeaking) {
+      characterSpeech.stop(SETTINGS_VOICE_PREVIEW_OWNER);
+      return;
+    }
+    const narrator = CHARACTERS.sari;
+    characterSpeech.play(
+      'Selamat pagi! Saya Bu Sari. Mari kita kerjakan tugas hari ini dengan teliti, jelas, dan tepat waktu.',
+      narrator.voicePreset,
+      narrator.id,
+      SETTINGS_VOICE_PREVIEW_OWNER
+    );
   };
 
   const handleVersionTap = () => {
@@ -735,6 +804,12 @@ export const SettingsCenter: React.FC = () => {
               filteredSettings.map((def) => {
                 const curVal = get(def.key, def.default);
                 const modified = isModified(def.key);
+                const isCharacterVoiceSetting = def.key === 'audio_character_voice_uri';
+                const savedCharacterVoiceUri = typeof curVal === 'string' ? curVal : '';
+                const savedCharacterVoiceMissing = Boolean(
+                  savedCharacterVoiceUri
+                  && !speechSnapshot.voices.some((voice) => voice.voiceURI === savedCharacterVoiceUri)
+                );
 
                 return (
                   <div key={def.key} className="pt-4 first:pt-0 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -777,7 +852,52 @@ export const SettingsCenter: React.FC = () => {
                         </button>
                       )}
 
-                      {def.type === 'select' && def.options && (
+                      {isCharacterVoiceSetting ? (
+                        <div className="flex w-full max-w-72 flex-col items-end gap-1">
+                          <div className="flex w-full items-center gap-2">
+                            <select
+                              aria-label={def.label}
+                              aria-describedby="character-voice-help"
+                              value={savedCharacterVoiceUri}
+                              onChange={(e) => handleCharacterVoiceChange(e.target.value)}
+                              className="min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                            >
+                              <option value="">Otomatis (suara Indonesia paling natural)</option>
+                              {savedCharacterVoiceMissing && (
+                                <option value={savedCharacterVoiceUri} disabled>
+                                  {speechSnapshot.voices.length > 0
+                                    ? 'Suara tersimpan tidak tersedia'
+                                    : 'Suara tersimpan (daftar belum dimuat)'}
+                                </option>
+                              )}
+                              {rankedSpeechVoices.map((voice) => (
+                                <option key={`${voice.voiceURI || voice.name}-${voice.lang}`} value={voice.voiceURI}>
+                                  {voice.name} — {voice.lang || 'bahasa tidak diketahui'} • {getCharacterSpeechVoiceQuality(voice).label}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={handleCharacterVoicePreview}
+                              disabled={!canPreviewVoice}
+                              aria-label={isVoicePreviewSpeaking ? 'Hentikan pratinjau suara' : 'Coba suara narasi'}
+                              aria-describedby="character-voice-help"
+                              title={isVoicePreviewSpeaking ? 'Hentikan pratinjau suara' : 'Dengarkan contoh narasi Bu Sari'}
+                              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 text-[11px] font-bold text-white transition hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isVoicePreviewSpeaking ? (
+                                <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              {isVoicePreviewSpeaking ? 'Stop' : 'Coba'}
+                            </button>
+                          </div>
+                          <p id="character-voice-help" role="status" className="text-right text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                            {voiceHelpText}
+                          </p>
+                        </div>
+                      ) : def.type === 'select' && def.options && (
                         <select
                           aria-label={def.label}
                           value={curVal}
@@ -816,7 +936,7 @@ export const SettingsCenter: React.FC = () => {
                         </div>
                       )}
 
-                      {def.type === 'text' && (
+                      {def.type === 'text' && !isCharacterVoiceSetting && (
                         <input aria-label={def.label}
                           type="text"
                           value={curVal}
@@ -839,7 +959,7 @@ export const SettingsCenter: React.FC = () => {
                             sound.playClick();
                             resetKey(def.key);
                           }}
-                          className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition cursor-pointer"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition cursor-pointer"
                           title="Kembalikan nilai ini ke bawaan"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />

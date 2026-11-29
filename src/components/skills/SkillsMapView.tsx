@@ -5,81 +5,65 @@
  * Compliant with PATCH v9 & v9.1 Wave S0.
  */
 
-import React, { useState } from 'react';
-import { useGameStore } from '../../store/useGameStore';
+import React, { lazy, Suspense, useState } from 'react';
+import { useGameStore, missingSkillPrerequisites } from '../../store/useGameStore';
 import { DOMAIN_CATALOG, DomainId, Skill } from '../../types/skills';
-import { ALL_MANIFESTS, getSkillsByDomain, getAvailableSkillIds } from '../../content/skills';
+import { PlayerProfile } from '../../types';
+import { ALL_MANIFESTS, getSkillById, getSkillsByDomain, getAvailableSkillIds } from '../../content/skills';
+import { getLessonById } from '../../content/lessons';
+import { CASE_FILES } from '../../content/caseFiles';
 import { ROLES, calculateRoleReadiness, MANDATORY_ROLE_DISCLAIMER } from '../../content/roles';
 import { D12_LEVELS, D12Level } from '../../content/skills/d12-komunikasi/levels';
-import { D12_LESSONS } from '../../content/skills/d12-komunikasi/lessons';
 import { D12_QUIZZES } from '../../content/skills/d12-komunikasi/quizzes';
 import { D12_CHEATSHEET } from '../../content/skills/d12-komunikasi/cheatsheet';
 
 import { D14_LEVELS, D14Level } from '../../content/skills/d14-literasi-digital/levels';
-import { D14_LESSONS } from '../../content/skills/d14-literasi-digital/lessons';
 import { D14_QUIZZES } from '../../content/skills/d14-literasi-digital/quizzes';
 import { D14_CHEATSHEET } from '../../content/skills/d14-literasi-digital/cheatsheet';
 
 import { D15_LEVELS, D15Level } from '../../content/skills/d15-karier-akademik/levels';
-import { D15_LESSONS } from '../../content/skills/d15-karier-akademik/lessons';
 import { D15_QUIZZES } from '../../content/skills/d15-karier-akademik/quizzes';
 import { D15_CHEATSHEET } from '../../content/skills/d15-karier-akademik/cheatsheet';
 
 import { D7_LEVELS, D7Level } from '../../content/skills/d7-keuangan-pribadi/levels';
-import { D7_LESSONS } from '../../content/skills/d7-keuangan-pribadi/lessons';
 import { D7_QUIZZES } from '../../content/skills/d7-keuangan-pribadi/quizzes';
 import { D7_CHEATSHEET } from '../../content/skills/d7-keuangan-pribadi/cheatsheet';
 
 import { D11_LEVELS, D11Level } from '../../content/skills/d11-manajemen-proyek/levels';
-import { D11_LESSONS } from '../../content/skills/d11-manajemen-proyek/lessons';
 import { D11_QUIZZES } from '../../content/skills/d11-manajemen-proyek/quizzes';
 import { D11_CHEATSHEET } from '../../content/skills/d11-manajemen-proyek/cheatsheet';
 
 import { D3_LEVELS, D3Level } from '../../content/skills/d3-presentasi/levels';
-import { D3_LESSONS } from '../../content/skills/d3-presentasi/lessons';
 import { D3_QUIZZES } from '../../content/skills/d3-presentasi/quizzes';
 import { D3_CHEATSHEET } from '../../content/skills/d3-presentasi/cheatsheet';
 
 import { D6_LEVELS, D6Level } from '../../content/skills/d6-akuntansi/levels';
-import { D6_LESSONS } from '../../content/skills/d6-akuntansi/lessons';
 import { D6_QUIZZES } from '../../content/skills/d6-akuntansi/quizzes';
 import { D6_CHEATSHEET } from '../../content/skills/d6-akuntansi/cheatsheet';
 
 import { D8_LEVELS, D8Level } from '../../content/skills/d8-operasional/levels';
-import { D8_LESSONS } from '../../content/skills/d8-operasional/lessons';
 import { D8_QUIZZES } from '../../content/skills/d8-operasional/quizzes';
 import { D8_CHEATSHEET } from '../../content/skills/d8-operasional/cheatsheet';
 
 import { D9_LEVELS, D9Level } from '../../content/skills/d9-pemasaran/levels';
-import { D9_LESSONS } from '../../content/skills/d9-pemasaran/lessons';
 import { D9_QUIZZES } from '../../content/skills/d9-pemasaran/quizzes';
 import { D9_CHEATSHEET } from '../../content/skills/d9-pemasaran/cheatsheet';
 
 import { D10_LEVELS, D10Level } from '../../content/skills/d10-sdm/levels';
-import { D10_LESSONS } from '../../content/skills/d10-sdm/lessons';
 import { D10_QUIZZES } from '../../content/skills/d10-sdm/quizzes';
 import { D10_CHEATSHEET } from '../../content/skills/d10-sdm/cheatsheet';
 import { D4_LEVELS, D4Level } from '../../content/skills/d4-data-sql/levels';
-import { D4_LESSONS } from '../../content/skills/d4-data-sql/lessons';
-import { D4_QUIZZES } from '../../content/skills/d4-data-sql/quizzes';
 import { D4_CHEATSHEET } from '../../content/skills/d4-data-sql/cheatsheet';
 import { D17_LEVELS, D17Level } from '../../content/skills/d17-hukum-kepatuhan/levels';
-import { D17_LESSONS } from '../../content/skills/d17-hukum-kepatuhan/lessons';
 import { D17_QUIZZES } from '../../content/skills/d17-hukum-kepatuhan/quizzes';
-import { D17_CASES } from '../../content/skills/d17-hukum-kepatuhan/cases';
 import { D17_CHEATSHEET } from '../../content/skills/d17-hukum-kepatuhan/cheatsheet';
 import { D17_LEGAL_DISCLAIMER } from '../../content/skills/d17-hukum-kepatuhan/constants';
-import { SqlPracticeEngine } from '../engines/SqlPracticeEngine';
 import { D13_LEVELS, D13Level } from '../../content/skills/d13-bahasa-inggris/levels';
-import { D13_LESSONS } from '../../content/skills/d13-bahasa-inggris/lessons';
 import { D13_QUIZZES } from '../../content/skills/d13-bahasa-inggris/quizzes';
 import { D13_CHEATSHEET } from '../../content/skills/d13-bahasa-inggris/cheatsheet';
-import { D13_CASES } from '../../content/skills/d13-bahasa-inggris/cases';
 import { D16_LEVELS, D16Level } from '../../content/skills/d16-desain-uiux/levels';
-import { D16_LESSONS } from '../../content/skills/d16-desain-uiux/lessons';
 import { D16_QUIZZES } from '../../content/skills/d16-desain-uiux/quizzes';
 import { D16_CHEATSHEET } from '../../content/skills/d16-desain-uiux/cheatsheet';
-import { D16_CASES } from '../../content/skills/d16-desain-uiux/cases';
 
 type PracticeLevel =
   | D12Level
@@ -97,9 +81,63 @@ type PracticeLevel =
   | D13Level
   | D16Level;
 
+const DOMAIN_QUIZZES: Partial<Record<DomainId, AdvancedQuestion[]>> = {
+  D12: D12_QUIZZES,
+  D14: D14_QUIZZES,
+  D15: D15_QUIZZES,
+  D7: D7_QUIZZES,
+  D11: D11_QUIZZES,
+  D3: D3_QUIZZES,
+  D6: D6_QUIZZES,
+  D8: D8_QUIZZES,
+  D9: D9_QUIZZES,
+  D10: D10_QUIZZES,
+  D17: D17_QUIZZES,
+  D13: D13_QUIZZES,
+  D16: D16_QUIZZES,
+};
+
+export interface DomainPracticeGate {
+  allowed: boolean;
+  reason: 'missing-skill' | 'tier' | 'prerequisites' | null;
+  missingPrerequisites: string[];
+}
+
+export function getDomainPracticeGate(
+  profile: Pick<PlayerProfile, 'currentTier' | 'skillMastery' | 'reviewBySkillId'>,
+  level: Pick<PracticeLevel, 'domainId' | 'skillId' | 'tier'>,
+  skill: Skill | undefined,
+  now = new Date()
+): DomainPracticeGate {
+  if (!skill || skill.id !== level.skillId || skill.domain !== level.domainId) {
+    return { allowed: false, reason: 'missing-skill', missingPrerequisites: [] };
+  }
+  if (level.tier > profile.currentTier) {
+    return { allowed: false, reason: 'tier', missingPrerequisites: [] };
+  }
+  const missingPrerequisites = missingSkillPrerequisites(profile, skill.prerequisites, now);
+  if (missingPrerequisites.length > 0) {
+    return { allowed: false, reason: 'prerequisites', missingPrerequisites };
+  }
+  return { allowed: true, reason: null, missingPrerequisites: [] };
+}
+
+export function isPracticeScorePassing(
+  level: { tier: number; passThreshold?: number },
+  score: number
+): boolean {
+  const configuredThreshold = level.passThreshold;
+  const threshold = typeof configuredThreshold === 'number' && Number.isFinite(configuredThreshold)
+    ? Math.max(0, Math.min(100, configuredThreshold))
+    : level.tier <= 2 ? 70 : 80;
+  const safeScore = Math.max(0, Math.min(100, Math.round(Number.isFinite(score) ? score : 0)));
+  return safeScore >= threshold;
+}
+
 import { EmailEditor } from '../engines/EmailEditor';
 import { SimulationEngine } from '../engines/SimulationEngine';
-import { AdvancedQuizEngine } from '../engines/AdvancedQuizEngine';
+import { AdvancedQuizEngine, type AdvancedQuestion } from '../engines/AdvancedQuizEngine';
+const SqlPracticeEngine = lazy(() => import('../engines/SqlPracticeEngine').then((module) => ({ default: module.SqlPracticeEngine })));
 import { sound } from '../../services/sound';
 import { ModalDialog } from '../common/ModalDialog';
 import {
@@ -121,7 +159,7 @@ import {
 } from 'lucide-react';
 
 export const SkillsMapView: React.FC = () => {
-  const { profile, setTargetRoleId, updateSkillMastery, updateDomainMastery, recordSkillReview, openLessonView, setView } =
+  const { profile, setTargetRoleId, updateSkillMastery, recordSkillReview, openLessonView, startCaseFile, setView } =
     useGameStore();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -129,6 +167,7 @@ export const SkillsMapView: React.FC = () => {
   const [activeModalDomain, setActiveModalDomain] = useState<DomainId | null>(null);
   const [activePracticeLevel, setActivePracticeLevel] = useState<PracticeLevel | null>(null);
   const [practiceSuccessMessage, setPracticeSuccessMessage] = useState<string | null>(null);
+  const [practiceAttempt, setPracticeAttempt] = useState(0);
 
   const availableSkillIds = getAvailableSkillIds();
   const currentRoleId = profile.targetRoleId || 'admin-perkantoran';
@@ -160,6 +199,18 @@ export const SkillsMapView: React.FC = () => {
     return matchesSearch && matchesFilter;
   });
 
+  const activeDomainSkills = activeModalDomain ? getSkillsByDomain(activeModalDomain) : [];
+  const linkedLessons = [...new Set(activeDomainSkills.flatMap((skill) => skill.linkedLessons))]
+    .flatMap((lessonId) => {
+      const lesson = getLessonById(lessonId);
+      return lesson ? [lesson] : [];
+    });
+  const linkedCases = [...new Set(activeDomainSkills.flatMap((skill) => skill.linkedCases))]
+    .flatMap((caseId) => {
+      const caseItem = CASE_FILES.find((item) => item.id === caseId);
+      return caseItem ? [caseItem] : [];
+    });
+
   const handleSelectRole = (roleId: string) => {
     sound.playClick();
     setTargetRoleId(roleId);
@@ -177,14 +228,34 @@ export const SkillsMapView: React.FC = () => {
     setActivePracticeLevel(null);
   };
 
+  const handleOpenLinkedLesson = (lessonId: string) => {
+    if (!getLessonById(lessonId)) return;
+    handleCloseDomainModal();
+    openLessonView(lessonId);
+  };
+
+  const handleOpenLinkedCase = (caseId: string) => {
+    if (startCaseFile(caseId)) handleCloseDomainModal();
+  };
+
+  const handleStartPractice = (level: PracticeLevel) => {
+    const gate = getDomainPracticeGate(profile, level, getSkillById(level.skillId));
+    if (!gate.allowed) {
+      sound.playError();
+      return;
+    }
+    sound.playClick();
+    setActivePracticeLevel(level);
+    setPracticeAttempt((attempt) => attempt + 1);
+    setPracticeSuccessMessage(null);
+  };
+
   const handlePracticeLevelComplete = (lvl: PracticeLevel, score: number) => {
-    // F2: Ambang batas kelulusan per data level atau tier (Tier 1-2: 70%, Tier 3+: 80%)
-    const passThreshold = (lvl as any).passThreshold || (lvl.tier <= 2 ? 70 : 80);
     const safeScore = Math.max(0, Math.min(100, Math.round(Number.isFinite(score) ? score : 0)));
-    const passed = safeScore >= passThreshold;
-    const targetSkillId = (lvl as any).skillId as string | undefined;
+    const passed = isPracticeScorePassing(lvl, safeScore);
+    const targetSkillId = lvl.skillId;
     if (targetSkillId) {
-      updateSkillMastery(targetSkillId, safeScore);
+      if (passed) updateSkillMastery(targetSkillId, safeScore);
       recordSkillReview(targetSkillId, lvl.id, safeScore);
     }
 
@@ -193,7 +264,7 @@ export const SkillsMapView: React.FC = () => {
       setPracticeSuccessMessage(`Selamat! Latihan "${lvl.title}" berhasil diselesaikan dengan skor ${safeScore}%.`);
     } else {
       sound.playError();
-      setPracticeSuccessMessage(`Belum lulus, coba lagi (skor ${score}%)`);
+      setPracticeSuccessMessage(`Belum lulus, coba lagi (skor ${safeScore}%)`);
     }
   };
 
@@ -628,12 +699,7 @@ export const SkillsMapView: React.FC = () => {
                     {!practiceSuccessMessage.startsWith('Selamat') && (
                       <button
                         type="button"
-                        onClick={() => {
-                          const lvl = activePracticeLevel;
-                          setActivePracticeLevel(null);
-                          setTimeout(() => setActivePracticeLevel(lvl), 50);
-                          setPracticeSuccessMessage(null);
-                        }}
+                        onClick={() => handleStartPractice(activePracticeLevel)}
                         className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0"
                       >
                         Ulangi
@@ -645,6 +711,7 @@ export const SkillsMapView: React.FC = () => {
                 {/* Render Engine dynamically */}
                 {activePracticeLevel.engine === 'email-editor' && 'emailConfig' in activePracticeLevel && (
                   <EmailEditor
+                    key={`${activePracticeLevel.id}-${practiceAttempt}`}
                     scenarioTitle={activePracticeLevel.title}
                     scenarioBrief={activePracticeLevel.scenarioBrief}
                     initialTo={activePracticeLevel.emailConfig?.initialTo}
@@ -658,6 +725,7 @@ export const SkillsMapView: React.FC = () => {
                 {activePracticeLevel.engine === 'simulation-engine' &&
                   activePracticeLevel.simulationScenario && (
                     <SimulationEngine
+                      key={`${activePracticeLevel.id}-${practiceAttempt}`}
                       scenario={{
                         ...activePracticeLevel.simulationScenario,
                         title: activePracticeLevel.title,
@@ -667,81 +735,62 @@ export const SkillsMapView: React.FC = () => {
                     />
                   )}
 
-                {activePracticeLevel.engine === 'advanced-quiz-engine' && (
-                  <AdvancedQuizEngine
-                    questions={
-                      activePracticeLevel.domainId === 'D14'
-                        ? D14_QUIZZES
-                        : activePracticeLevel.domainId === 'D15'
-                        ? D15_QUIZZES
-                        : activePracticeLevel.domainId === 'D7'
-                        ? D7_QUIZZES
-                        : activePracticeLevel.domainId === 'D11'
-                        ? D11_QUIZZES
-                        : activePracticeLevel.domainId === 'D3'
-                        ? D3_QUIZZES
-                        : activePracticeLevel.domainId === 'D6'
-                        ? D6_QUIZZES
-                        : activePracticeLevel.domainId === 'D8'
-                        ? D8_QUIZZES
-                        : activePracticeLevel.domainId === 'D9'
-                        ? D9_QUIZZES
-                        : activePracticeLevel.domainId === 'D10'
-                        ? D10_QUIZZES
-                        : activePracticeLevel.domainId === 'D4'
-                        ? D4_QUIZZES
-                        : activePracticeLevel.domainId === 'D17'
-                        ? D17_QUIZZES
-                        : activePracticeLevel.domainId === 'D13'
-                        ? D13_QUIZZES
-                        : activePracticeLevel.domainId === 'D16'
-                        ? D16_QUIZZES
-                        : D12_QUIZZES
-                    }
-                    onComplete={(res) => handlePracticeLevelComplete(activePracticeLevel, res.score)}
-                  />
+                {activePracticeLevel.engine === 'sql-practice-engine' && 'exerciseIds' in activePracticeLevel && (
+                  <Suspense fallback={<div className="p-4 text-xs font-bold text-slate-600">Memuat mesin SQLite lokal...</div>}>
+                    <SqlPracticeEngine
+                      key={`${activePracticeLevel.id}-${practiceAttempt}`}
+                      exerciseIds={activePracticeLevel.exerciseIds}
+                      onComplete={(res) => handlePracticeLevelComplete(activePracticeLevel, res.score)}
+                    />
+                  </Suspense>
                 )}
-                {activePracticeLevel.domainId === 'D4' && (
-                  <SqlPracticeEngine onComplete={(res) => handlePracticeLevelComplete(activePracticeLevel, res.score)} />
-                )}
+
+                {activePracticeLevel.engine === 'advanced-quiz-engine' &&
+                  (DOMAIN_QUIZZES[activePracticeLevel.domainId]?.length ?? 0) > 0 && (
+                    <AdvancedQuizEngine
+                      key={`${activePracticeLevel.id}-${practiceAttempt}`}
+                      questions={DOMAIN_QUIZZES[activePracticeLevel.domainId]!}
+                      onComplete={(res) => handlePracticeLevelComplete(activePracticeLevel, res.score)}
+                    />
+                  )}
               </div>
             )}
 
             {/* Normal Drilldown View when not practicing */}
             {!activePracticeLevel && (
               <>
-                {/* Active Domain Pack Content: D12, D14, D15, D7, D11, D3, D6, D8, D9, D10 */}
+                {/* Registered Domain Pack Content */}
                 {(() => {
                   const getDomainPack = (domainId: DomainId) => {
                     switch (domainId) {
                       case 'D12':
-                        return { levels: D12_LEVELS, lessons: D12_LESSONS, cheatsheet: D12_CHEATSHEET, quizzes: D12_QUIZZES };
+                        return { levels: D12_LEVELS, cheatsheet: D12_CHEATSHEET };
                       case 'D14':
-                        return { levels: D14_LEVELS, lessons: D14_LESSONS, cheatsheet: D14_CHEATSHEET, quizzes: D14_QUIZZES };
+                        return { levels: D14_LEVELS, cheatsheet: D14_CHEATSHEET };
                       case 'D15':
-                        return { levels: D15_LEVELS, lessons: D15_LESSONS, cheatsheet: D15_CHEATSHEET, quizzes: D15_QUIZZES };
+                        return { levels: D15_LEVELS, cheatsheet: D15_CHEATSHEET };
                       case 'D7':
-                        return { levels: D7_LEVELS, lessons: D7_LESSONS, cheatsheet: D7_CHEATSHEET, quizzes: D7_QUIZZES };
+                        return { levels: D7_LEVELS, cheatsheet: D7_CHEATSHEET };
                       case 'D11':
-                        return { levels: D11_LEVELS, lessons: D11_LESSONS, cheatsheet: D11_CHEATSHEET, quizzes: D11_QUIZZES };
+                        return { levels: D11_LEVELS, cheatsheet: D11_CHEATSHEET };
                       case 'D3':
-                        return { levels: D3_LEVELS, lessons: D3_LESSONS, cheatsheet: D3_CHEATSHEET, quizzes: D3_QUIZZES };
+                        return { levels: D3_LEVELS, cheatsheet: D3_CHEATSHEET };
                       case 'D6':
-                        return { levels: D6_LEVELS, lessons: D6_LESSONS, cheatsheet: D6_CHEATSHEET, quizzes: D6_QUIZZES };
+                        return { levels: D6_LEVELS, cheatsheet: D6_CHEATSHEET };
                       case 'D8':
-                        return { levels: D8_LEVELS, lessons: D8_LESSONS, cheatsheet: D8_CHEATSHEET, quizzes: D8_QUIZZES };
+                        return { levels: D8_LEVELS, cheatsheet: D8_CHEATSHEET };
                       case 'D9':
-                        return { levels: D9_LEVELS, lessons: D9_LESSONS, cheatsheet: D9_CHEATSHEET, quizzes: D9_QUIZZES };
+                        return { levels: D9_LEVELS, cheatsheet: D9_CHEATSHEET };
                       case 'D10':
-                        return { levels: D10_LEVELS, lessons: D10_LESSONS, cheatsheet: D10_CHEATSHEET, quizzes: D10_QUIZZES };
+                        return { levels: D10_LEVELS, cheatsheet: D10_CHEATSHEET };
                       case 'D4':
-                        return { levels: D4_LEVELS, lessons: D4_LESSONS, cheatsheet: D4_CHEATSHEET, quizzes: D4_QUIZZES };
+                        return { levels: D4_LEVELS, cheatsheet: D4_CHEATSHEET };
                       case 'D17':
-                        return { levels: D17_LEVELS, lessons: D17_LESSONS, cheatsheet: D17_CHEATSHEET, quizzes: D17_QUIZZES };
+                        return { levels: D17_LEVELS, cheatsheet: D17_CHEATSHEET };
                       case 'D13':
-                        return { levels: D13_LEVELS, lessons: D13_LESSONS, cheatsheet: D13_CHEATSHEET, quizzes: D13_QUIZZES };
+                        return { levels: D13_LEVELS, cheatsheet: D13_CHEATSHEET };
                       case 'D16':
-                        return { levels: D16_LEVELS, lessons: D16_LESSONS, cheatsheet: D16_CHEATSHEET, quizzes: D16_QUIZZES };
+                        return { levels: D16_LEVELS, cheatsheet: D16_CHEATSHEET };
                       default:
                         return null;
                     }
@@ -752,100 +801,55 @@ export const SkillsMapView: React.FC = () => {
 
                   return (
                     <div className="space-y-6">
-                      {activeModalDomain === 'D17' && (
-                        <div data-testid="d17-disclaimer-lessons" className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950">
-                          {D17_LEGAL_DISCLAIMER}
-                        </div>
-                      )}
                       {/* Practice Exercises */}
                       <div>
                         <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
                           <Play className="w-4 h-4 text-emerald-700" />
-                          Ruang Latihan Interaktif ({pack.levels.length} Level Siap Latihan)
+                          Ruang Latihan Interaktif ({pack.levels.length} Level Terdaftar)
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                          {pack.levels.map((lvl) => (
-                            <div
-                              key={lvl.id}
-                              data-level-id={lvl.id}
-                              className="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-emerald-500 transition-all flex flex-col justify-between gap-3 shadow-2xs"
-                            >
-                              <div>
-                                <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">
-                                  Tier {lvl.tier} • {lvl.engine}
-                                </div>
-                                <h4 className="text-xs font-bold text-slate-900 mt-1">{lvl.title}</h4>
-                                <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{lvl.subtitle}</p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  sound.playClick();
-                                  setActivePracticeLevel(lvl);
-                                  setPracticeSuccessMessage(null);
-                                }}
-                                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5"
+                          {pack.levels.map((lvl) => {
+                            const gate = getDomainPracticeGate(profile, lvl, getSkillById(lvl.skillId));
+                            const lockReason = gate.reason === 'tier'
+                              ? `Butuh Tier ${lvl.tier}; Tier saat ini ${profile.currentTier}.`
+                              : gate.reason === 'prerequisites'
+                                ? `Selesaikan prasyarat: ${gate.missingPrerequisites.join(', ')}.`
+                                : gate.reason === 'missing-skill'
+                                  ? 'Keterampilan untuk level ini belum terdaftar.'
+                                  : null;
+
+                            return (
+                              <div
+                                key={lvl.id}
+                                data-level-id={lvl.id}
+                                data-gate-reason={gate.reason ?? 'allowed'}
+                                className="p-4 rounded-2xl border border-slate-200/90 bg-white hover:border-emerald-500 transition-all flex flex-col justify-between gap-3 shadow-2xs"
                               >
-                                <Play className="w-3.5 h-3.5" />
-                                Mulai Latihan
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Lessons List */}
-                      <div>
-                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
-                          <BookOpen className="w-4 h-4 text-blue-600" />
-                          Pelajaran & Studi Kasus ({pack.lessons.length} Materi)
-                        </h3>
-                        <div className="space-y-2.5">
-                          {pack.lessons.map((lesson) => (
-                            <div
-                              key={lesson.id}
-                              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-4"
-                            >
-                              <div>
-                                <div className="text-xs font-bold text-slate-900">{lesson.title}</div>
-                                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{lesson.summary}</p>
-                                <div className="text-[11px] text-slate-500 mt-2">
-                                  Estimasi: {lesson.estimatedMinutes} menit • Ditinjau: {lesson.lastReviewed}
+                                <div>
+                                  <div className="text-[11px] font-bold text-emerald-700 uppercase tracking-wide">
+                                    Tier {lvl.tier} • {lvl.engine}
+                                  </div>
+                                  <h4 className="text-xs font-bold text-slate-900 mt-1">{lvl.title}</h4>
+                                  <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{lvl.subtitle}</p>
+                                  {lockReason && (
+                                    <p className="text-[11px] text-amber-800 mt-2 leading-relaxed">{lockReason}</p>
+                                  )}
                                 </div>
+                                <button
+                                  type="button"
+                                  disabled={!gate.allowed}
+                                  title={lockReason ?? undefined}
+                                  onClick={() => handleStartPractice(lvl)}
+                                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed"
+                                >
+                                  <Play className="w-3.5 h-3.5" />
+                                  Mulai Latihan
+                                </button>
                               </div>
-                              <span className="px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold shrink-0">
-                                Materi Siap
-                              </span>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
-
-                      {activeModalDomain === 'D17' && (
-                        <div data-testid="d17-disclaimer-case" className="p-4 rounded-2xl border border-amber-300 bg-amber-50">
-                          <div className="text-xs font-black text-amber-950 mb-1">Studi Kasus</div>
-                          {D17_CASES.map((caseItem) => (
-                            <div key={caseItem.id} className="text-xs text-amber-950 mb-2">{caseItem.summary}</div>
-                          ))}
-                          <div className="text-xs font-bold text-amber-950">{D17_LEGAL_DISCLAIMER}</div>
-                        </div>
-                      )}
-                      {activeModalDomain === 'D13' && (
-                        <div data-testid="d13-case" className="p-4 rounded-2xl border border-sky-200 bg-sky-50">
-                          <div className="text-xs font-black text-sky-950 mb-1">Studi Kasus</div>
-                          {D13_CASES.map((caseItem) => (
-                            <div key={caseItem.id} className="text-xs text-sky-950 mb-2">{caseItem.summary}</div>
-                          ))}
-                        </div>
-                      )}
-                      {activeModalDomain === 'D16' && (
-                        <div data-testid="d16-case" className="p-4 rounded-2xl border border-violet-200 bg-violet-50">
-                          <div className="text-xs font-black text-violet-950 mb-1">Studi Kasus</div>
-                          {D16_CASES.map((caseItem) => (
-                            <div key={caseItem.id} className="text-xs text-violet-950 mb-2">{caseItem.summary}</div>
-                          ))}
-                        </div>
-                      )}
 
                       {/* Cheatsheet Preview */}
                       <div>
@@ -886,13 +890,82 @@ export const SkillsMapView: React.FC = () => {
                   );
                 })()}
 
+                {(linkedLessons.length > 0 || activeModalDomain === 'D17') && (
+                  <div data-testid={activeModalDomain === 'D17' ? 'd17-disclaimer-lessons' : undefined}>
+                    {activeModalDomain === 'D17' && (
+                      <div className="mb-3 p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950">
+                        {D17_LEGAL_DISCLAIMER}
+                      </div>
+                    )}
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
+                      <BookOpen className="w-4 h-4 text-blue-600" />
+                      Pelajaran Terkait ({linkedLessons.length})
+                    </h3>
+                    <div className="space-y-2.5">
+                      {linkedLessons.map((lesson) => (
+                        <button
+                          key={lesson.id}
+                          type="button"
+                          onClick={() => handleOpenLinkedLesson(lesson.id)}
+                          className="w-full p-4 rounded-2xl bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition text-left flex items-start justify-between gap-4"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-900">{lesson.title}</div>
+                            <p className="text-xs text-slate-600 mt-1 leading-relaxed">{lesson.objectives[0]}</p>
+                            <div className="text-[11px] text-slate-500 mt-2">
+                              {lesson.estimatedMinutes} menit • {lesson.track} • Tier {lesson.tier}
+                            </div>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold shrink-0">
+                            Buka Pelajaran
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {linkedCases.length > 0 && (
+                  <div data-testid={activeModalDomain === 'D17' ? 'd17-disclaimer-case' : undefined}>
+                    {activeModalDomain === 'D17' && (
+                      <div className="mb-3 p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950">
+                        {D17_LEGAL_DISCLAIMER}
+                      </div>
+                    )}
+                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-emerald-700" />
+                      Studi Kasus Terkait ({linkedCases.length})
+                    </h3>
+                    <div className="space-y-2.5">
+                      {linkedCases.map((caseItem) => (
+                        <button
+                          key={caseItem.id}
+                          type="button"
+                          onClick={() => handleOpenLinkedCase(caseItem.id)}
+                          className="w-full p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 hover:border-emerald-400 hover:bg-emerald-50 transition text-left flex items-start justify-between gap-4"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-900">{caseItem.title}</div>
+                            <p className="text-xs text-slate-600 mt-1 leading-relaxed">{caseItem.summary}</p>
+                            <div className="text-[11px] text-slate-500 mt-2">
+                              {caseItem.industry} • Tier {caseItem.tier}
+                            </div>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-700 text-white text-[11px] font-bold shrink-0">
+                            Buka Kasus
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* For Domains D1, D2, D5 */}
                 {(activeModalDomain === 'D1' || activeModalDomain === 'D2' || activeModalDomain === 'D5') && (
                   <div className="space-y-4">
                     <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 leading-relaxed">
-                      Domain ini terintegrasi penuh dengan simulator modul utama. Anda dapat menyelesaikan level
-                      praktik langsung di <strong>Peta Karier</strong> atau mengerjakan studi kasus nyata di{' '}
-                      <strong>Kasus Nyata</strong>.
+                      Domain ini terintegrasi penuh dengan simulator modul utama. Gunakan tautan pelajaran dan
+                      kasus yang terdaftar di atas, atau lanjutkan level praktik melalui <strong>Peta Karier</strong>.
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -904,16 +977,6 @@ export const SkillsMapView: React.FC = () => {
                         className="px-4 py-2.5 rounded-2xl bg-emerald-700 text-white font-bold text-xs"
                       >
                         Buka Peta Karier
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setView('case-file');
-                          handleCloseDomainModal();
-                        }}
-                        className="px-4 py-2.5 rounded-2xl bg-slate-900 text-white font-bold text-xs"
-                      >
-                        Buka Kasus Nyata
                       </button>
                     </div>
                   </div>

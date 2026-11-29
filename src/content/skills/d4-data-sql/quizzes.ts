@@ -4,6 +4,7 @@ import { D4_SQL_CONSTANTS } from './constants';
 export const D4_SQL_ANSWERS = {
   januaryRows: `SELECT sale_date, product, amount FROM sales WHERE sale_date >= '2026-01-01' AND sale_date < '2026-02-01' ORDER BY sale_date ASC`,
   minimumAmount: `SELECT product, amount FROM sales WHERE amount >= ${D4_SQL_CONSTANTS.minimumJanuaryAmount} ORDER BY amount DESC`,
+  minimumAmountLimited: `SELECT product, amount FROM sales WHERE amount >= ${D4_SQL_CONSTANTS.minimumJanuaryAmount} ORDER BY amount DESC LIMIT 5`,
   regionTotals: `SELECT region, SUM(amount) AS total_amount FROM sales GROUP BY region ORDER BY total_amount DESC`,
   januaryLaptop: `SELECT SUM(amount) AS total_amount FROM sales WHERE product = 'Laptop' AND sale_date >= '2026-01-01' AND sale_date < '2026-02-01'`,
   joinedSales: `SELECT p.name AS product, SUM(s.amount) AS total_amount FROM products AS p INNER JOIN sales AS s ON s.product = p.name GROUP BY p.name ORDER BY total_amount DESC`,
@@ -31,7 +32,10 @@ export function generateSeededD4Quizzes(seed=4004):AdvancedQuestion[]{
 export const D4_QUIZZES=generateSeededD4Quizzes(4004);
 
 export const D4_SQL_PRACTICE_EXERCISES = [
-  { title: 'Penjualan Januari', prompt: "Tampilkan sale_date, product, dan amount untuk transaksi 1-31 Januari 2026, urutkan berdasarkan sale_date naik.", answer: D4_SQL_ANSWERS.januaryRows },
-  { title: 'Total per Wilayah', prompt: 'Hitung jumlah amount untuk setiap region, tampilkan region dan total_amount, lalu urutkan total terbesar.', answer: D4_SQL_ANSWERS.regionTotals },
-  { title: 'Produk dengan JOIN', prompt: 'Gabungkan products dan sales, hitung total amount per produk, lalu urutkan total terbesar.', answer: D4_SQL_ANSWERS.joinedSales },
+  { id: 'januaryRows', title: 'Penjualan Januari', prompt: "Tampilkan sale_date, product, dan amount untuk transaksi 1-31 Januari 2026, urutkan berdasarkan sale_date naik.", answer: D4_SQL_ANSWERS.januaryRows, requiredColumns: ['sale_date', 'product', 'amount'] },
+  { id: 'minimumAmountLimited', title: 'Ambang dan Limit', prompt: 'Tampilkan product dan amount untuk transaksi minimal 10.000.000, urutkan amount terbesar, lalu batasi lima baris.', answer: D4_SQL_ANSWERS.minimumAmountLimited, requiredColumns: ['product', 'amount'] },
+  { id: 'regionTotals', title: 'Total per Wilayah', prompt: 'Hitung jumlah amount untuk setiap region, tampilkan region dan total_amount, lalu urutkan total terbesar.', answer: D4_SQL_ANSWERS.regionTotals, requiredColumns: ['region', 'total_amount'] },
+  { id: 'januaryLaptop', title: 'Agregasi Januari', prompt: 'Hitung total amount penjualan Laptop pada Januari 2026 dan tampilkan kolom total_amount.', answer: D4_SQL_ANSWERS.januaryLaptop, requiredColumns: ['total_amount'] },
+  { id: 'joinedSales', title: 'Produk dengan JOIN', prompt: 'Gabungkan products dan sales dengan INNER JOIN, hitung total amount per produk, lalu urutkan total terbesar.', answer: D4_SQL_ANSWERS.joinedSales },
+  { id: 'leftSales', title: 'Validasi LEFT JOIN', prompt: 'Gunakan LEFT JOIN dari products ke sales untuk menghitung sale_id setiap produk, termasuk produk tanpa penjualan, lalu urutkan nama produk.', answer: D4_SQL_ANSWERS.leftSales },
 ] as const;

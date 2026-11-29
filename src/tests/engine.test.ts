@@ -84,6 +84,41 @@ test('ExcelFormulaEngine detects hardcoding via mutation test', () => {
   assert.equal(hardcodedResult.isDynamic, false);
 });
 
+test('ExcelFormulaEngine detects small ratio changes as dynamic', () => {
+  const grid: SheetGrid = {
+    B2: { raw: '450000' },
+    B3: { raw: '750000' },
+    B4: { raw: '300000' },
+    B5: { raw: '=SUM(B2:B4)' },
+    C2: { raw: '=B2/$B$5' },
+  };
+  const result = ExcelFormulaEngine.testDynamicMutation(grid, 'C2', [{ cell: 'B2', delta: 4500 }]);
+  assert.equal(result.inputValid, true);
+  assert.equal(result.isDynamic, true);
+  assert.ok(Math.abs(result.mutatedVal - result.originalVal) < 0.005);
+});
+
+test('ExcelFormulaEngine rejects missing, formula, text, and invalid mutation inputs', () => {
+  const grid: SheetGrid = {
+    A1: { raw: '10' },
+    A2: { raw: '=A1*2' },
+    A3: { raw: 'teks' },
+    A4: { raw: '=SUM(A1:A2)' },
+  };
+  for (const input of [
+    { cell: 'Z99', delta: 1 },
+    { cell: 'A2', delta: 1 },
+    { cell: 'A3', delta: 1 },
+    { cell: 'A1', delta: Number.NaN },
+    { cell: 'INVALID', delta: 1 },
+  ]) {
+    const result = ExcelFormulaEngine.testDynamicMutation(grid, 'A4', [input]);
+    assert.equal(result.inputValid, false);
+    assert.equal(result.isDynamic, false);
+    assert.equal(result.matchesExpected, false);
+  }
+});
+
 test('CodeSandbox executes JavaScript and validates test cases', async () => {
   const code = `
     function hitungDiskon(harga, persen) {

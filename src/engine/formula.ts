@@ -746,6 +746,7 @@ export class ExcelFormulaEngine {
     expectedMutatedValue?: unknown,
   ): {
     isDynamic: boolean;
+    inputValid: boolean;
     originalVal: any;
     mutatedVal: any;
     expectedMutatedValue?: unknown;
@@ -753,21 +754,42 @@ export class ExcelFormulaEngine {
   } {
     const engine1 = new ExcelFormulaEngine(initialGrid);
     const orig = engine1.getCellValue(targetCell);
+    const normalizedInputs = inputsToMutate.map((item) => ({
+      ...item,
+      address: isValidCellAddress(item.cell) ? colRowToAddress(parseCellAddress(item.cell)!.col, parseCellAddress(item.cell)!.row) : null,
+    }));
+    const inputValid = normalizedInputs.length > 0 && normalizedInputs.every((item) => {
+      if (!item.address || !Number.isFinite(item.delta)) return false;
+      const raw = String(initialGrid[item.address]?.raw ?? '').trim();
+      return raw !== '' && !raw.startsWith('=') && Number.isFinite(Number(raw));
+    });
+    if (!inputValid) {
+      return {
+        isDynamic: false,
+        inputValid: false,
+        originalVal: orig,
+        mutatedVal: orig,
+        expectedMutatedValue,
+        matchesExpected: false,
+      };
+    }
 
     const mutatedGrid: SheetGrid = JSON.parse(JSON.stringify(initialGrid));
-    for (const item of inputsToMutate) {
-      const cell = mutatedGrid[item.cell];
-      if (cell) {
-        const cur = Number(cell.raw || 0);
-        cell.raw = String(cur + item.delta);
-      }
+    for (const item of normalizedInputs) {
+      const cell = mutatedGrid[item.address!];
+      cell.raw = String(Number(cell.raw) + item.delta);
     }
 
     const engine2 = new ExcelFormulaEngine(mutatedGrid);
     const mutated = engine2.getCellValue(targetCell);
+    const isDynamic = typeof orig === 'number' && typeof mutated === 'number'
+      ? !Number.isFinite(orig) || !Number.isFinite(mutated)
+        || Math.abs(orig - mutated) > Math.max(1e-12, Math.abs(orig), Math.abs(mutated)) * 1e-12
+      : !ExcelFormulaEngine.valuesMatch(orig, mutated);
 
     return {
-      isDynamic: !ExcelFormulaEngine.valuesMatch(orig, mutated),
+      isDynamic,
+      inputValid: true,
       originalVal: orig,
       mutatedVal: mutated,
       expectedMutatedValue,

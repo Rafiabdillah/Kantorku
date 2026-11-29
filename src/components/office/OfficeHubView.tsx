@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { useGameStore, AppView } from '../../store/useGameStore';
 import { CHARACTERS } from '../../data/characters';
 import { CharacterAvatar } from '../character/CharacterAvatar';
+import { useCharacterSpeech } from '../character/CharacterSpeechControls';
 import { TIERS } from '../../types';
 import { sound } from '../../services/sound';
 import { ModalDialog } from '../common/ModalDialog';
@@ -26,12 +27,43 @@ import {
   Flame,
   ShieldCheck,
   GraduationCap,
+  Volume2,
+  Square,
 } from 'lucide-react';
 
 export const OfficeHubView: React.FC = () => {
   const { profile, setView, startMission } = useGameStore();
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showInboxModal, setShowInboxModal] = useState<boolean>(false);
+  const { ownerId: speechOwnerId, snapshot: speechSnapshot, enabled: speechEnabled, play: playSpeech, stop: stopSpeech } = useCharacterSpeech();
+  const speechTextId = useId();
+  const speechStatusId = useId();
+  const sari = CHARACTERS.sari;
+  const sariTaskText = `Halo ${profile.name}, jangan lupa selesaikan rekap inventaris ATK pagi ini ya. Ketelitian adalah kunci di kantor ini!`;
+  const sariTaskIsSpeaking = speechSnapshot.ownerId === speechOwnerId
+    && speechSnapshot.speaking
+    && speechSnapshot.characterId === sari.id
+    && speechSnapshot.text === sariTaskText;
+  const canPlaySariTask = speechSnapshot.supported
+    && speechEnabled
+    && !speechSnapshot.muted
+    && Boolean(sariTaskText.trim())
+    && !sariTaskIsSpeaking;
+  const sariSpeechStatus = !speechSnapshot.supported
+    ? (speechSnapshot.explanation ?? 'Narasi suara tidak didukung peramban ini.')
+    : !speechEnabled
+      ? 'Narasi suara karakter dinonaktifkan di pengaturan.'
+      : speechSnapshot.muted
+        ? 'Narasi suara karakter sedang dibisukan.'
+        : sariTaskIsSpeaking
+          ? `${sari.name} sedang membacakan tugas.`
+          : speechSnapshot.error
+            ? 'Narasi gagal diputar. Silakan coba lagi.'
+            : 'Narasi tugas siap diputar.';
+
+  useEffect(() => {
+    stopSpeech();
+  }, [profile.name, showInboxModal, stopSpeech]);
 
   const tierInfo = TIERS[profile.currentTier] || TIERS[1];
 
@@ -423,15 +455,47 @@ export const OfficeHubView: React.FC = () => {
 
             <div className="space-y-3">
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-3">
-                <CharacterAvatar id="sari" size="sm" />
-                <div>
-                  <div className="flex items-center justify-between">
+                <CharacterAvatar id="sari" size="sm" speaking={sariTaskIsSpeaking} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-xs text-slate-900">Bu Sari (Direktur Operasional)</span>
-                    <span className="text-[11px] text-slate-500">08.15 WIB</span>
+                    <span className="text-[11px] text-slate-500 shrink-0">08.15 WIB</span>
                   </div>
                   <div className="text-xs font-semibold text-slate-800 mt-0.5">Tugas Evaluasi Laporan Bulanan</div>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Halo {profile.name}, jangan lupa selesaikan rekap inventaris ATK pagi ini ya. Ketelitian adalah kunci di kantor ini!
+                  <p id={speechTextId} className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    {sariTaskText}
+                  </p>
+                  <div
+                    role="group"
+                    aria-label={`Kontrol narasi tugas ${sari.name}`}
+                    className="mt-2 flex flex-wrap items-center gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => playSpeech(sariTaskText, sari.voicePreset, sari.id)}
+                      disabled={!canPlaySariTask}
+                      aria-label={`Putar narasi tugas ${sari.name}`}
+                      aria-describedby={`${speechTextId} ${speechStatusId}`}
+                      title={sariSpeechStatus}
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Putar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopSpeech}
+                      disabled={!sariTaskIsSpeaking}
+                      aria-label={`Hentikan narasi tugas ${sari.name}`}
+                      aria-describedby={`${speechTextId} ${speechStatusId}`}
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                      Stop
+                    </button>
+                  </div>
+                  <p id={speechStatusId} role="status" aria-live="polite" className="sr-only">
+                    {sariSpeechStatus}
                   </p>
                 </div>
               </div>

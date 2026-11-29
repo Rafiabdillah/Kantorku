@@ -202,7 +202,7 @@ function submitWarungSolution(): void {
   useGameStore.getState().updateCaseWork(caseId, {
     sheet,
     clarificationAnswers: { q1: 'opt-a' },
-    handoverNote: 'Subtotal dan total belanja sudah dihitung dengan rumus lalu diperiksa ulang.',
+    handoverNote: 'Subtotal dan total belanja sudah dihitung dengan rumus. Hasilnya diperiksa ulang dan siap diserahkan.',
   });
 }
 

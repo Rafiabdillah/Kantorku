@@ -1,10 +1,16 @@
 import { LevelItem, ModuleType, SheetGrid } from '../types';
 
-const filledCells = (grid: SheetGrid): string[][] =>
+const filledCells = (grid: SheetGrid): unknown[][] =>
   Object.entries(grid)
     .filter(([, cell]) => String(cell?.raw ?? '').trim() !== '')
-    .map(([addr, cell]) => [addr.toUpperCase(), String(cell.raw).trim()])
-    .sort((a, b) => a[0].localeCompare(b[0]));
+    .map(([addr, cell]) => [
+      addr.toUpperCase(),
+      String(cell.raw).trim(),
+      cell.format ?? null,
+      cell.isHeader ?? false,
+      cell.highlight ?? false,
+    ])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 
 const plainText = (markup: string) => markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -37,8 +43,13 @@ export function isBlankWork(module: ModuleType, initial: InitialWork, current: W
         current.css.trim() === (initial.css || '').trim();
     case 'coding':
       return current.code.trim() === (initial.code || '').trim();
-    case 'word':
-      return plainText(current.word) === plainText(initial.word || '');
+    case 'word': {
+      const initialWord = initial.word || '';
+      const currentText = plainText(current.word);
+      const initialText = plainText(initialWord);
+      if (currentText === '' && initialText === '') return true;
+      return current.word.trim() === initialWord.trim();
+    }
     default:
       return false;
   }

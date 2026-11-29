@@ -59,6 +59,17 @@ test('guard: excel submit with an untouched grid counts as blank', () => {
   assert.equal(isBlankWorkSubmission(lvl, snapshot({ sheet: { ...initial, C2: { raw: '=SUM(B2)' } } })), false);
 });
 
+test('guard: excel formatting-only edits count as work', () => {
+  const initial: SheetGrid = { A2: { raw: 'Budi' }, B2: { raw: '90', format: 'number' as const } };
+  const lvl = level({ module: 'excel', initialData: { excel: initial } });
+  const formatted: SheetGrid = {
+    ...initial,
+    B2: { ...initial.B2, format: 'rupiah' },
+  };
+
+  assert.equal(isBlankWorkSubmission(lvl, snapshot({ sheet: formatted })), false);
+});
+
 test('guard: excel cells typed then cleared are still blank', () => {
   const lvl = level({ module: 'excel', initialData: { excel: { A1: { raw: 'x' } } } });
   const cleared: SheetGrid = { A1: { raw: 'x' }, D9: { raw: '   ' } };
@@ -78,6 +89,9 @@ test('guard: web/coding/word compare against the prefilled template', () => {
   const word = level({ module: 'word', initialData: { word: '' } });
   assert.equal(isBlankWorkSubmission(word, snapshot({ word: '<p></p>' })), true);
   assert.equal(isBlankWorkSubmission(word, snapshot({ word: '<p>Notulensi rapat divisi.</p>' })), false);
+
+  const formattedWord = level({ module: 'word', initialData: { word: '<p>Notulensi rapat.</p>' } });
+  assert.equal(isBlankWorkSubmission(formattedWord, snapshot({ word: '<h1>Notulensi rapat.</h1>' })), false);
 });
 
 test('webValidator rejects an empty HTML panel even with sparse requirements', () => {

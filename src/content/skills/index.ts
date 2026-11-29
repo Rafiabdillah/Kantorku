@@ -263,6 +263,19 @@ export function getSkillById(id: string): Skill | undefined {
   return ALL_SKILLS.find((s) => s.id === id);
 }
 
+const BASELINE_SKILL_BY_TRACK = {
+  excel: 'D1-SKILL-01',
+  word: 'D2-SKILL-01',
+  coding: 'D5-SKILL-01',
+  web: 'D5-SKILL-02',
+} as const;
+
+export type SkillLessonTrack = keyof typeof BASELINE_SKILL_BY_TRACK;
+
+export function resolveLessonSkillId(skillId: string, track: SkillLessonTrack): string {
+  return getSkillById(skillId)?.id ?? BASELINE_SKILL_BY_TRACK[track];
+}
+
 export function getAvailableSkillIds(): Set<string> {
   return new Set(ALL_SKILLS.map((s) => s.id));
 }

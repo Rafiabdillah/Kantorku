@@ -5,6 +5,7 @@ import {
   currentSkillReadiness,
   missingSkillPrerequisites,
   scheduleSkillReview,
+  useGameStore,
 } from '../store/useGameStore';
 import { learningRepo } from '../features/learning/learningRepo';
 import { isQuizAnswerCorrect, scoreQuiz } from '../features/learning/quizScoring';
@@ -77,6 +78,28 @@ test('Mastery: prerequisites require both historical score and current readiness
     'D1-SKILL-01',
     'D2-SKILL-01',
   ]);
+});
+
+test('Mastery: failed reviews are scheduled without increasing historical mastery', (t) => {
+  const original = useGameStore.getState();
+  t.after(() => useGameStore.setState(original, true));
+  useGameStore.setState({
+    profile: {
+      ...original.profile,
+      skillMastery: { 'D12-SKILL-01': 90 },
+      reviewBySkillId: {},
+      domainMastery: {},
+    },
+  });
+
+  useGameStore.getState().recordSkillReview('D12-SKILL-01', 'D12-LEVEL-01', 45);
+  const failed = useGameStore.getState().profile;
+  assert.equal(failed.skillMastery?.['D12-SKILL-01'], 90);
+  assert.equal(failed.reviewBySkillId?.['D12-SKILL-01']?.score, 45);
+  assert.equal(failed.reviewBySkillId?.['D12-SKILL-01']?.intervalDays, 1);
+
+  useGameStore.getState().recordSkillReview('D12-SKILL-01', 'D12-LEVEL-01', 95);
+  assert.equal(useGameStore.getState().profile.skillMastery?.['D12-SKILL-01'], 95);
 });
 
 test('Retrieval queue: due reviews are ordered and future reviews are excluded', () => {

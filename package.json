@@ -20,8 +20,13 @@
     "test": "tsx --test src/tests/*.test.ts",
     "content:report": "tsx scripts/contentReport.ts",
     "content:audit": "tsx scripts/contentAudit.ts",
+    "speech:manifest": "tsx scripts/generateCharacterSpeechManifest.ts",
+    "speech:setup": "python -m pip install -r scripts/requirements-character-speech.txt",
+    "speech:generate": "python scripts/generate_character_speech.py",
+    "speech:validate": "python scripts/generate_character_speech.py --check",
+    "speech:check": "tsx scripts/generateCharacterSpeechManifest.ts --check",
     "skills:audit": "tsx scripts/auditSkills.ts",
-    "check": "npm run lint && npm test && npm run skills:audit && npm run test:e2e && npm run build",
+    "check": "npm run lint && npm run speech:check && npm test && npm run skills:audit && npm run test:e2e && npm run build",
     "test:e2e": "npm run build && playwright test tests/e2e/"
   },
   "dependencies": {

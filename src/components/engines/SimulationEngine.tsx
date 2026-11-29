@@ -5,9 +5,11 @@
  * Multi-turn situational negotiation, complaint handling & sentence assembly.
  */
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import { CharacterId, CharacterExpression } from '../../types';
+import { CHARACTERS } from '../../data/characters';
 import { CharacterAvatar } from '../character/CharacterAvatar';
+import { useCharacterSpeech } from '../character/CharacterSpeechControls';
 import { sound } from '../../services/sound';
 import { useGameStore } from '../../store/useGameStore';
 import {
@@ -20,6 +22,8 @@ import {
   HelpCircle,
   Layers,
   Heart,
+  Volume2,
+  Square,
 } from 'lucide-react';
 
 export interface SentenceBlock {
@@ -90,6 +94,9 @@ export interface SimulationEngineProps {
 
 export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, onComplete }) => {
   const { profile, updateReputation } = useGameStore();
+  const { ownerId: speechOwnerId, snapshot: speechSnapshot, enabled: speechEnabled, play: playSpeech, stop: stopSpeech } = useCharacterSpeech();
+  const speechTextId = useId();
+  const speechStatusId = useId();
   const [currentNodeId, setCurrentNodeId] = useState<string>(scenario.startNodeId);
   const [history, setHistory] = useState<
     Array<{
@@ -109,7 +116,35 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   const [totalReputationDelta, setTotalReputationDelta] = useState<number>(0);
   const [lastReputationChange, setLastReputationChange] = useState<{ character: string; amount: number } | null>(null);
 
-  const currentNode = scenario.nodes[currentNodeId];
+  const scenarioKey = scenario.id ?? scenario.title ?? scenario.startNodeId;
+  const currentNode = scenario.nodes[currentNodeId] ?? scenario.nodes[scenario.startNodeId];
+  const speakerId = currentNode.speaker;
+  const currentCharacter = speakerId === 'user' ? null : CHARACTERS[speakerId];
+  const narrationText = currentCharacter ? currentNode.text : '';
+  const nodeIsSpeaking = Boolean(currentCharacter)
+    && speechSnapshot.ownerId === speechOwnerId
+    && speechSnapshot.speaking
+    && speechSnapshot.characterId === currentCharacter?.id
+    && speechSnapshot.text === narrationText.trim();
+  const canPlayNode = Boolean(currentCharacter)
+    && speechSnapshot.supported
+    && speechEnabled
+    && !speechSnapshot.muted
+    && Boolean(narrationText.trim())
+    && !nodeIsSpeaking;
+  const nodeSpeechStatus = !currentCharacter
+    ? 'Node pengguna tidak memiliki narasi karakter.'
+    : !speechSnapshot.supported
+      ? (speechSnapshot.explanation ?? 'Narasi suara tidak didukung peramban ini.')
+      : !speechEnabled
+        ? 'Narasi suara karakter dinonaktifkan di pengaturan.'
+        : speechSnapshot.muted
+          ? 'Narasi suara karakter sedang dibisukan.'
+          : nodeIsSpeaking
+            ? `${currentCharacter.name} sedang membacakan dialog.`
+            : speechSnapshot.error
+              ? 'Narasi gagal diputar. Silakan coba lagi.'
+              : 'Narasi dialog siap diputar.';
 
   const averageScores = (): SimulationRubricScore => {
     if (accumulatedScores.length === 0) {
@@ -244,7 +279,7 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
     }
   };
 
-  const handleRestart = () => {
+  const resetSimulation = useCallback(() => {
     setCurrentNodeId(scenario.startNodeId);
     setHistory([]);
     setSelectedBlocks([]);
@@ -254,6 +289,20 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
     setTotalReputationDelta(0);
     setLastReputationChange(null);
     setAccumulatedScores([{ empathy: 70, clarity: 70, professionalFirmness: 70, ethicalSolution: 70, total: 70 }]);
+  }, [scenario.startNodeId]);
+
+  useEffect(() => {
+    resetSimulation();
+    stopSpeech();
+  }, [scenarioKey, resetSimulation, stopSpeech]);
+
+  useEffect(() => {
+    stopSpeech();
+  }, [currentNodeId, completed, narrationText, currentCharacter?.id, stopSpeech]);
+
+  const handleRestart = () => {
+    sound.playClick();
+    resetSimulation();
   };
 
   const currentAvg = averageScores();
@@ -307,11 +356,52 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
             {/* Current Active Node if not completed */}
             {!completed && (
               <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200/90 text-amber-950 text-xs leading-relaxed animate-in fade-in">
-                <div className="flex items-center gap-2 font-bold mb-1.5 text-amber-900">
-                  <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                  <span>{currentNode.speakerName} ({currentNode.role}):</span>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-amber-900">
+                    {currentCharacter && (
+                      <CharacterAvatar id={currentCharacter.id} size="sm" speaking={nodeIsSpeaking} />
+                    )}
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                    <span>{currentNode.speakerName} ({currentNode.role}):</span>
+                  </div>
+                  {currentCharacter && (
+                    <div
+                      role="group"
+                      aria-label={`Kontrol narasi dialog ${currentCharacter.name}`}
+                      className="flex items-center gap-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => playSpeech(narrationText, currentCharacter.voicePreset, currentCharacter.id)}
+                        disabled={!canPlayNode}
+                        aria-label={`Putar narasi dialog ${currentCharacter.name}`}
+                        aria-describedby={`${speechTextId} ${speechStatusId}`}
+                        title={nodeSpeechStatus}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Putar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopSpeech}
+                        disabled={!nodeIsSpeaking}
+                        aria-label={`Hentikan narasi dialog ${currentCharacter.name}`}
+                        aria-describedby={`${speechTextId} ${speechStatusId}`}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                        Stop
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <p className="text-sm font-medium">{currentNode.text}</p>
+                <p id={speechTextId} className="text-sm font-medium">{currentNode.text}</p>
+                {currentCharacter && (
+                  <p id={speechStatusId} role="status" aria-live="polite" className="sr-only">
+                    {nodeSpeechStatus}
+                  </p>
+                )}
               </div>
             )}
           </div>

@@ -7,6 +7,7 @@ import {
   correctnessFromObjectives,
   evaluateCaseHandover,
   evaluateExcelChecks,
+  hasAccountabilityStatement,
   hasMeasuredScore,
   isHandoverWritten,
   ratioScore,
@@ -71,11 +72,19 @@ test('isHandoverWritten: the prefilled example note is not real work', () => {
   assert.equal(isHandoverWritten('Retur dikeluarkan, rekap siap dikirim ke klien.', DEFAULT_NOTE), true);
 });
 
+test('hasAccountabilityStatement: correction, risk, and follow-up must all be explicit', () => {
+  assert.equal(hasAccountabilityStatement('Salah saya. Solusi.'), false);
+  assert.equal(hasAccountabilityStatement('Saya mengoreksi input dan akan memeriksa ulang.'), false);
+  assert.equal(hasAccountabilityStatement('Ada risiko keterlambatan, saya akan menghubungi klien.'), false);
+  assert.equal(hasAccountabilityStatement('Saya mengoreksi input karena ada risiko salah total, lalu memeriksa ulang hasilnya.'), true);
+});
+
 test('evaluateCaseHandover: an untouched case is blocked with concrete notes', () => {
   const res = evaluateCaseHandover({
     workChanged: false,
     clarificationAnswered: false,
     clarificationOptimal: false,
+    clarificationRequired: true,
     handoverWritten: false,
   });
   assert.equal(res.blockers.length, 3);
@@ -113,6 +122,25 @@ test('evaluateCaseHandover: a non-optimal clarification lowers communication onl
   });
   assert.equal(res.rubric.communication, 70);
   assert.ok(res.notes.some((note) => /bukan yang paling tepat/.test(note)));
+});
+
+test('evaluateCaseHandover: measured deliverable communication is not overwritten', () => {
+  const res = evaluateCaseHandover({
+    workChanged: true,
+    clarificationAnswered: false,
+    clarificationOptimal: false,
+    clarificationRequired: false,
+    handoverWritten: true,
+    handoverDeveloped: false,
+    deliverable: {
+      checked: true,
+      passed: true,
+      messages: [],
+      rubric: { correctness: 100, efficiency: 90, neatness: 80, maintainability: 70, communication: 40 },
+    },
+  });
+  assert.equal(res.rubric.communication, 50);
+  assert.equal(res.rubric.efficiency, 90);
 });
 
 test('isBlankWork: generic helper detects an untouched case workbook', () => {
@@ -171,6 +199,46 @@ test('evaluateExcelChecks: quoted function text cannot hide a real required func
   );
   assert.equal(result.results[0].formulaOk, true);
   assert.equal(result.passed, true);
+});
+
+test('evaluateExcelChecks: efficiency follows numeric inputs through formula precedents', () => {
+  const result = evaluateExcelChecks(
+    {
+      B2: { raw: '450000' },
+      B3: { raw: '750000' },
+      B4: { raw: '300000' },
+      B5: { raw: '=SUM(B2:B4)' },
+      C2: { raw: '=B2/$B$5', format: 'percent' as const },
+    },
+    [{ cell: 'C2', objective: 0, expected: 0.3, requiredPrecedents: ['B2', 'B5'], format: 'percent', message: 'Hitung porsi omzet.' }],
+  );
+  assert.equal(result.passed, true);
+  assert.equal(result.results[0].efficiencyOk, true);
+  assert.equal(result.rubric.efficiency, 100);
+  assert.match(result.evidence.efficiency?.[0] ?? '', /lulus uji respons/);
+});
+
+test('evaluateExcelChecks: a required precedent that never affects the result fails efficiency', () => {
+  const result = evaluateExcelChecks(
+    { A1: { raw: '2' }, B1: { raw: '=5+A1*0' } },
+    [{ cell: 'B1', objective: 0, expected: 5, requiredPrecedents: ['A1'], message: 'Hubungkan hasil ke input.' }],
+  );
+  assert.equal(result.results[0].valueOk, true);
+  assert.equal(result.results[0].formulaOk, true);
+  assert.equal(result.results[0].efficiencyOk, false);
+  assert.equal(result.rubric.efficiency, 0);
+  assert.equal(result.passed, false);
+});
+
+test('evaluateExcelChecks: efficiency without a numeric input stays unmeasured', () => {
+  const result = evaluateExcelChecks(
+    { B1: { raw: '=IF("x"="x";"SUM(";0)' } },
+    [{ cell: 'B1', objective: 0, expected: 'SUM(', formulaIncludes: ['IF'], message: 'Gunakan IF.' }],
+  );
+  assert.equal(result.passed, true);
+  assert.equal(result.results[0].efficiencyOk, null);
+  assert.equal(result.rubric.efficiency, null);
+  assert.deepEqual(result.evidence.efficiency, []);
 });
 
 test('evaluateExcelChecks: mutation must produce the expected business result', () => {

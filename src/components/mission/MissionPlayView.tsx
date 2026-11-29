@@ -32,23 +32,35 @@ import {
   GraduationCap,
   Maximize2,
   Minimize2,
+  Volume2,
+  Square,
 } from 'lucide-react';
 import { QuickSettingsModal } from '../../features/settings/QuickSettingsModal';
-import { ALL_LESSONS } from '../../content/lessons';
+import { getLessonsForLevel } from '../../content/lessons';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { ModalDialog } from '../common/ModalDialog';
 import { isBlankWorkSubmission, BLANK_SUBMISSION_MESSAGE } from '../../engine/submissionGuard';
 import {
   MeasuredRubric,
+  RubricEvidence,
   RUBRIC_DIMENSIONS,
   RUBRIC_HINTS,
   RUBRIC_LABELS,
   UNMEASURED_RUBRIC,
   correctnessFromObjectives,
   evaluateExcelChecks,
+  mergeRubricEvidence,
   rubricFromExcelSignals,
 } from '../../engine/evaluation';
 import { VIEW_LABELS } from '../../store/useGameStore';
+import { CHARACTERS } from '../../data/characters';
+import { useCharacterSpeech } from '../character/CharacterSpeechControls';
+
+function countedEvidence(signals: boolean[] | undefined, label: string): string[] | undefined {
+  if (!signals?.length) return undefined;
+  const passed = signals.filter(Boolean).length;
+  return [`${label}: ${passed} dari ${signals.length} pemeriksaan terpenuhi.`];
+}
 
 export const MissionPlayView: React.FC = () => {
   const {
@@ -74,6 +86,7 @@ export const MissionPlayView: React.FC = () => {
     updateReputation,
     openLessonView,
   } = useGameStore();
+  const { ownerId: speechOwnerId, snapshot: speechSnapshot, enabled: speechEnabled, play: playSpeech, stop: stopSpeech } = useCharacterSpeech();
   const backLabel = VIEW_LABELS[returnView] ?? 'Peta Karier';
 
   const [activeMobileTab, setActiveMobileTab] = useState<'brief' | 'editor' | 'checklist'>('editor');
@@ -93,12 +106,19 @@ export const MissionPlayView: React.FC = () => {
     stars: number;
     feedback: string[];
     rubric: MeasuredRubric;
+    evidence: RubricEvidence;
   } | null>(null);
 
   const activeLevel = LEVELS.find((l) => l.id === activeLevelId);
   const isKnownMission = Boolean(activeLevel);
   const level = activeLevel || LEVELS[0];
   const activeDialogNode = level.dialogue[0];
+  const taskCharacter = CHARACTERS[level.character];
+  const taskNarration = activeDialogNode?.text?.trim() || level.story;
+  const relatedLesson = getLessonsForLevel(level.id)[0];
+  const taskIsSpeaking = speechSnapshot.ownerId === speechOwnerId
+    && speechSnapshot.speaking
+    && speechSnapshot.characterId === taskCharacter.id;
 
   React.useEffect(() => {
     setObjectiveStates({});
@@ -106,7 +126,8 @@ export const MissionPlayView: React.FC = () => {
     setSelectedChoiceId(null);
     setDialogueResponse(null);
     setEditorExpanded(false);
-  }, [activeLevelId]);
+    stopSpeech();
+  }, [activeLevelId, stopSpeech]);
 
   React.useEffect(() => () => {
     validationRunRef.current += 1;
@@ -152,10 +173,17 @@ export const MissionPlayView: React.FC = () => {
     let passed = false;
     const feedbackList: string[] = [];
     let rubric: MeasuredRubric = UNMEASURED_RUBRIC;
+    let evidence: RubricEvidence = {};
     let blank = false;
     const newObjectiveStates: Record<string, { status: 'untested' | 'passed' | 'failed'; reason?: string }> = {};
     const scoreExcel = (values: boolean[], formulas?: boolean[], dynamic?: boolean[], formats?: boolean[]) => {
       rubric = rubricFromExcelSignals({ values, formulas, dynamic, formats });
+      evidence = mergeRubricEvidence(evidence, {
+        correctness: countedEvidence(values, 'Nilai sel'),
+        maintainability: countedEvidence(formulas, 'Formula yang dapat dirawat'),
+        efficiency: countedEvidence(dynamic, 'Respons rumus terhadap perubahan input'),
+        neatness: countedEvidence(formats, 'Format sel'),
+      });
     };
 
     if (isBlankWorkSubmission(level, { sheet: activeSheet, code: activeCode, word: activeWord, html: activeHtml, css: activeCss })) {
@@ -172,6 +200,7 @@ export const MissionPlayView: React.FC = () => {
         const results = evaluation.results;
         passed = evaluation.passed;
         rubric = evaluation.rubric;
+        evidence = evaluation.evidence;
         feedbackList.push(...(passed ? ['Semua sel sudah tepat. Rumusmu menghasilkan angka yang benar.'] : evaluation.messages));
         level.objectives.forEach((obj, idx) => {
           const group = results.filter((r) => r.check.objective === idx);
@@ -700,6 +729,16 @@ export const MissionPlayView: React.FC = () => {
         feedbackList.push(execResult.friendlyError || 'Ada test case yang gagal atau fungsi tidak menghasilkan nilai yang diharapkan.');
       }
 
+      if (execResult.testResults.length > 0) {
+        evidence = mergeRubricEvidence(evidence, {
+          correctness: execResult.testResults.map((result) => (
+            `${result.description}: ${result.passed ? 'lulus' : (result.error || 'hasil belum sesuai')}`
+          )),
+        });
+      } else if (execResult.friendlyError) {
+        evidence = mergeRubricEvidence(evidence, { correctness: [execResult.friendlyError] });
+      }
+
       level.objectives.forEach((obj, idx) => {
         const testRes = execResult.testResults && execResult.testResults[idx];
         const isObjPassed = testRes ? testRes.passed : passed;
@@ -728,6 +767,11 @@ export const MissionPlayView: React.FC = () => {
     // dan dimensi sisanya tetap kosong (bukan angka 90% karangan).
     if (!blank && rubric.correctness === null) {
       rubric = { ...rubric, correctness: correctnessFromObjectives(newObjectiveStates) };
+      const objectives = Object.values(newObjectiveStates);
+      const passedObjectives = objectives.filter((state) => state.status === 'passed').length;
+      evidence = mergeRubricEvidence(evidence, {
+        correctness: [`Tujuan misi: ${passedObjectives} dari ${objectives.length} terpenuhi.`],
+      });
     }
 
     let stars = 3;
@@ -740,6 +784,7 @@ export const MissionPlayView: React.FC = () => {
       stars,
       feedback: feedbackList,
       rubric,
+      evidence,
     });
     setShowResultModal(true);
 
@@ -756,13 +801,7 @@ export const MissionPlayView: React.FC = () => {
     }
   };
 
-  const characterName = (() => {
-    if (level.character === 'sari') return 'Bu Sari';
-    if (level.character === 'reza') return 'Pak Reza';
-    if (level.character === 'intan') return 'Kak Intan';
-    if (level.character === 'maya') return 'Maya (HR)';
-    return level.character;
-  })();
+  const characterName = taskCharacter.name;
 
   if (!isKnownMission) {
     return (
@@ -905,15 +944,52 @@ export const MissionPlayView: React.FC = () => {
                 id={level.character}
                 size="md"
                 expression={activeDialogNode?.expression || 'normal'}
+                speaking={taskIsSpeaking}
               />
-              <div>
-                <div className="font-bold text-xs text-slate-800 capitalize">{characterName}</div>
-                <div className="text-[11px] text-slate-500 font-medium">PT Maju Sejahtera</div>
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-xs text-slate-800">{characterName}</div>
+                <div className="text-[11px] text-slate-500 font-medium truncate">{taskCharacter.role}</div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    playSpeech(taskNarration, taskCharacter.voicePreset, taskCharacter.id);
+                  }}
+                  disabled={!speechSnapshot.supported || !speechEnabled || speechSnapshot.muted || !taskNarration || taskIsSpeaking}
+                  aria-label={`Putar suara ${characterName}`}
+                  title={!speechSnapshot.supported
+                    ? (speechSnapshot.explanation ?? 'Narasi suara tidak didukung peramban ini')
+                    : !speechEnabled
+                      ? 'Narasi suara dinonaktifkan di pengaturan'
+                      : speechSnapshot.muted
+                        ? 'Narasi suara sedang dibisukan'
+                        : `Putar narasi ${characterName}`}
+                  className="inline-flex items-center justify-center gap-1 min-h-11 px-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Suara</span>
+                </button>
+                {taskIsSpeaking && (
+                  <button
+                    type="button"
+                    onClick={stopSpeech}
+                    aria-label={`Hentikan suara ${characterName}`}
+                    className="inline-flex items-center justify-center min-h-11 min-w-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                )}
               </div>
             </div>
 
+            <p role="status" aria-live="polite" className="sr-only">
+              {taskIsSpeaking ? `${characterName} sedang berbicara.` : ''}
+            </p>
+
             <p className="text-xs text-slate-700 leading-relaxed italic bg-white p-2.5 rounded-xl border border-slate-200/60">
-              "{activeDialogNode?.text}"
+              "{taskNarration}"
             </p>
 
             {activeDialogNode?.choices && activeDialogNode.choices.length > 0 && !dialogueResponse && (
@@ -964,15 +1040,14 @@ export const MissionPlayView: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const relatedLesson = ALL_LESSONS.find(
-                  (l) => l.relatedLevels.includes(level.id) || l.track === level.module
-                );
-                openLessonView(relatedLesson?.id);
+                if (relatedLesson) openLessonView(relatedLesson.id);
               }}
-              className="w-full py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5 transition cursor-pointer min-h-[44px]"
+              disabled={!relatedLesson}
+              title={relatedLesson ? relatedLesson.title : 'Misi ini belum memiliki pelajaran yang tertaut eksplisit'}
+              className="w-full py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center justify-center gap-1.5 transition cursor-pointer min-h-[44px] disabled:bg-slate-50 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
             >
               <GraduationCap className="w-4 h-4 text-emerald-700" />
-              <span>Belum paham? Buka Pelajarannya</span>
+              <span>{relatedLesson ? 'Belum paham? Buka Pelajarannya' : 'Pelajaran khusus misi belum tersedia'}</span>
             </button>
           </div>
         </div>
@@ -1265,6 +1340,27 @@ export const MissionPlayView: React.FC = () => {
                     &quot;Belum diukur&quot; berarti engine belum punya bukti otomatis untuk dimensi tersebut, bukan skor nol.
                   </p>
                 )}
+                {RUBRIC_DIMENSIONS.some((dimension) => validationOutput.evidence[dimension]?.length) && (
+                  <details className="rounded-xl border border-slate-200 bg-white p-2.5">
+                    <summary className="cursor-pointer text-[11px] font-bold text-slate-700">
+                      Bukti di balik skor
+                    </summary>
+                    <div className="mt-2 space-y-2">
+                      {RUBRIC_DIMENSIONS.map((dimension) => {
+                        const items = validationOutput.evidence[dimension];
+                        if (!items?.length) return null;
+                        return (
+                          <div key={dimension}>
+                            <span className="block text-[11px] font-bold text-slate-700">{RUBRIC_LABELS[dimension]}</span>
+                            <ul className="mt-0.5 list-disc pl-4 space-y-0.5 text-[10px] leading-relaxed text-slate-600">
+                              {items.map((item, index) => <li key={index}>{item}</li>)}
+                            </ul>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
 
@@ -1299,20 +1395,19 @@ export const MissionPlayView: React.FC = () => {
                 </button>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowResultModal(false);
-                      const relatedLesson = ALL_LESSONS.find(
-                        (l) => l.relatedLevels.includes(level.id) || l.track === level.module
-                      );
-                      openLessonView(relatedLesson?.id);
-                    }}
-                    className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs transition cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5 shadow-sm"
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    <span>Pelajari Bagian Ini</span>
-                  </button>
+                  {relatedLesson && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowResultModal(false);
+                        openLessonView(relatedLesson.id);
+                      }}
+                      className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs transition cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5 shadow-sm"
+                    >
+                      <GraduationCap className="w-4 h-4" />
+                      <span>Pelajari Bagian Ini</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowResultModal(false)}

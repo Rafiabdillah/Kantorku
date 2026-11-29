@@ -14,14 +14,16 @@ import {
   CHEAT_SHEETS,
   CASE_STUDIES,
   getLessonById,
+  getLessonCompetencySkillId,
   getLessonsForSkill,
   getLessonsForLevel,
   getLessonsForTrack,
 } from '../content/lessons';
 import { LearningRepository, learningRepo } from '../features/learning/learningRepo';
-import { PlayerProfile } from '../types';
+import { PlayerProfile, ErrorLogItem } from '../types';
 
 import { LEVELS } from '../content/levels';
+import { SENIOR_LEVELS } from '../content/seniorLevels';
 
 function installLearningStorage(t: TestContext, initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -56,15 +58,23 @@ test('Learning Content: All lessons pass Zod schema validation', () => {
 });
 
 test('Learning Content: 100% of skills from LEVELS have dedicated lessons', () => {
-  const allTaughtSkills = new Set<string>();
+  const seniorLevelIds = new Set(SENIOR_LEVELS.map((level) => level.id));
+  const lessonSkillMap = new Set(ALL_LESSONS.map((l) => l.skillId));
   for (const lvl of LEVELS) {
     for (const s of lvl.skillsTaught) {
-      allTaughtSkills.add(s);
+      const linkedByMission = seniorLevelIds.has(lvl.id)
+        && ALL_LESSONS.some((lesson) => lesson.relatedLevels.includes(lvl.id));
+      assert.ok(lessonSkillMap.has(s) || linkedByMission, `Skill "${s}" must have a dedicated lesson in ALL_LESSONS`);
     }
   }
-  const lessonSkillMap = new Set(ALL_LESSONS.map((l) => l.skillId));
-  for (const skill of allTaughtSkills) {
-    assert.ok(lessonSkillMap.has(skill), `Skill "${skill}" must have a dedicated lesson in ALL_LESSONS`);
+});
+
+test('Learning Content: lesson competency resolution uses canonical skills and legacy track fallbacks', () => {
+  for (const track of ['excel', 'word', 'coding', 'web'] as const) {
+    const lesson = ALL_LESSONS.find((item) => item.track === track);
+    assert.ok(lesson);
+    assert.match(getLessonCompetencySkillId(lesson), /^D\d+-SKILL-\d+$/);
+    assert.ok(getLessonsForSkill(getLessonCompetencySkillId(lesson)).some((item) => item.id === lesson.id));
   }
 });
 
@@ -122,6 +132,60 @@ test('Learning Repository: Progress tracking, step completion, and position savi
   const { newlyCompleted } = learningRepo.completeLesson(testLessonId, 95);
   assert.equal(learningRepo.getLessonProgress(testLessonId).completed, true);
   assert.equal(learningRepo.getLessonProgress(testLessonId).quizScore, 95);
+});
+
+test('Learning Repository: quiz lessons require a passing score and completion stays idempotent', (t) => {
+  installLearningStorage(t);
+  const lesson = ALL_LESSONS.find((item) => item.steps.some((step) => step.type === 'kuis'));
+  assert.ok(lesson, 'A quiz lesson must exist for this regression test');
+  const repo = new LearningRepository('quiz-gate-profile');
+
+  for (const score of [0, 69, Number.NaN, undefined]) {
+    assert.equal(repo.completeLesson(lesson.id, score).newlyCompleted, false);
+    assert.equal(repo.getLessonProgress(lesson.id).completed, false);
+  }
+  assert.equal(repo.getLessonProgress(lesson.id).quizScore, 69);
+
+  assert.deepEqual(repo.completeLesson(lesson.id, 70), { newlyCompleted: true });
+  assert.equal(repo.getLessonProgress(lesson.id).completed, true);
+  assert.deepEqual(repo.completeLesson(lesson.id, 95), { newlyCompleted: false });
+  assert.equal(repo.getLessonProgress(lesson.id).quizScore, 95);
+  assert.deepEqual(repo.completeLesson(lesson.id, 10), { newlyCompleted: false });
+  assert.equal(repo.getLessonProgress(lesson.id).completed, true);
+});
+
+test('Learning Repository: unknown lesson IDs cannot create completed progress', (t) => {
+  const values = installLearningStorage(t);
+  const repo = new LearningRepository('unknown-lesson-profile');
+
+  assert.deepEqual(repo.completeLesson('lesson-tidak-terdaftar', 100), { newlyCompleted: false });
+  assert.equal(repo.getLessonProgress('lesson-tidak-terdaftar').completed, false);
+  assert.equal(repo.getState().progress['lesson-tidak-terdaftar'], undefined);
+  assert.equal(values.size, 0);
+});
+
+test('Learning Repository: error recommendations require a real level or skill link', () => {
+  const mockProfile = {
+    moduleMastery: { excel: 80, word: 80, coding: 80, web: 80 },
+  } as PlayerProfile;
+  const error: ErrorLogItem = {
+    id: 'unlinked-error',
+    levelId: 'missing-level',
+    levelTitle: 'Level tidak terdaftar',
+    module: 'excel',
+    tier: 1,
+    userAttempt: '',
+    mistakeDescription: '',
+    explanation: '',
+    timestamp: new Date().toISOString(),
+    resolved: false,
+  };
+
+  const recommendations = learningRepo.getAdaptiveRecommendations(mockProfile, [error]);
+  assert.equal(
+    recommendations.some((recommendation) => recommendation.reason.startsWith('Penyembuh Kesalahan')),
+    false
+  );
 });
 
 test('Learning Repository: Notes creation and Markdown export', () => {

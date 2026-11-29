@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CASE_FILES } from '../content/caseFiles';
 import { evaluateCaseDeliverableAsync, hasMeasurableDeliverable, CaseWork } from '../engine/caseDeliverable';
-import { evaluateCaseHandover } from '../engine/evaluation';
+import { evaluateCaseHandover, UNMEASURED_RUBRIC } from '../engine/evaluation';
 import { CaseFile, SheetGrid } from '../types';
 
 function initialWork(c: CaseFile): CaseWork {
@@ -82,6 +82,36 @@ for (const c of measurable) {
     assert.equal(result.passed, true, result.messages.join(' | '));
   });
 }
+
+test('a missing required deliverable keeps aggregate scores unmeasured', async () => {
+  const base = CASE_FILES.find((item) => item.id === 'case-t1-01-warung')!;
+  const caseItem: CaseFile = {
+    ...base,
+    id: 'case-missing-deliverable',
+    initialData: { excel: { A1: { raw: '2' } } },
+    wordRequirements: undefined,
+    webRequirements: undefined,
+    testCases: undefined,
+    deliverables: [
+      { name: 'Lembar kerja', module: 'excel', specification: 'Hitung', requiredElements: [] },
+      { name: 'Dokumen', module: 'word', specification: 'Tulis', requiredElements: [] },
+    ],
+    excelChecks: [
+      { cell: 'A2', expected: 2, formulaIncludes: ['A1'], requiredPrecedents: ['A1'], message: 'Hubungkan A2 ke A1.' },
+    ],
+  };
+  const work: CaseWork = {
+    sheet: { A1: { raw: '2' }, A2: { raw: '=A1' } },
+    html: '',
+    css: '',
+    word: '<p>Dokumen selesai.</p>',
+  };
+
+  const result = await evaluateCaseDeliverableAsync(caseItem, work);
+  assert.equal(result.passed, false);
+  assert.match(result.messages.join(' '), /Dokumen: Deliverable WORD/);
+  assert.deepEqual(result.rubric, UNMEASURED_RUBRIC);
+});
 
 test('a failing deliverable blocks the handover with the client-facing message', async () => {
   const c = measurable[0];

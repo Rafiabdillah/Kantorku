@@ -10,9 +10,17 @@ import {
   hydrateCaseWork,
 } from '../components/cases/CaseFileView';
 import type { CaseFile, CaseWorkState } from '../types';
+import type { CaseDeliverableResult } from '../engine/caseDeliverable';
+import { UNMEASURED_RUBRIC } from '../engine/evaluation';
 
 const HOUR_MS = 60 * 60 * 1000;
-const PASSED_DELIVERABLE = { checked: true, passed: true, messages: [] };
+const PASSED_DELIVERABLE: CaseDeliverableResult = {
+  checked: true,
+  passed: true,
+  messages: [],
+  rubric: { ...UNMEASURED_RUBRIC },
+  evidence: {},
+};
 
 test('case deadline countdown uses the persisted timestamp and reports real overdue time', () => {
   const deadlineAt = 1_800_000_000_000;
@@ -147,7 +155,7 @@ function makeWork(caseItem: CaseFile, overrides: Partial<CaseWorkState> = {}): C
     html: '',
     css: '',
     clarificationAnswers: { scope: 'safe', deadline: 'today' },
-    handoverNote: 'Saya menyelesaikan seluruh permintaan dan memeriksa uji batas.',
+    handoverNote: 'Saya menyelesaikan seluruh permintaan. Uji batas sudah diperiksa dan hasilnya siap diserahkan.',
     startedAt: now,
     deadlineAt: now + 4 * HOUR_MS,
     acceptedScopeChanges: [],
@@ -270,10 +278,11 @@ test('handover evaluation requires a valid answer to every clarification questio
 
   const suboptimal = await evaluateCaseSubmission(caseItem, makeWork(caseItem, {
     clarificationAnswers: { scope: 'broad', deadline: 'today' },
+    handoverNote: 'Saya memilih cakupan luas dan tenggat hari ini. Koreksi serta mitigasi risiko akan saya jelaskan kepada klien.',
   }), startedAt, evaluator);
   assert.deepEqual(suboptimal.blockers, [], 'A non-optimal answer is accountable in the note, not an automatic rejection');
-  assert.equal(suboptimal.rubric.communication, 70);
-  assert.ok(suboptimal.notes.some((note) => note.includes('bukan yang paling tepat')));
+  assert.equal(suboptimal.rubric.communication, 90);
+  assert.ok(suboptimal.notes.some((note) => note.includes('belum optimal')));
 
   const noQuestions = await evaluateCaseSubmission(makeCase({ clarifyingQuestions: [], scopeChanges: [] }), makeWork(caseItem), startedAt, evaluator);
   assert.deepEqual(noQuestions.blockers, []);
@@ -305,6 +314,8 @@ test('handover evaluation keeps deliverable, unchanged-work, and default-note bl
     checked: true,
     passed: false,
     messages: ['Uji batas gagal.'],
+    rubric: { ...UNMEASURED_RUBRIC },
+    evidence: {},
   }));
 
   assert.ok(review.blockers.some((blocker) => blocker.includes('Uji batas gagal.')));

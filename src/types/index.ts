@@ -37,6 +37,12 @@ export interface Character {
   avatarBg: string;
   personality: string;
   greeting: string;
+  /** Optional local TTS preset; the speech service clamps values to browser-safe ranges. */
+  voicePreset?: {
+    rate: number;
+    pitch: number;
+    volume: number;
+  };
 }
 
 export interface CellData {

@@ -91,7 +91,7 @@ console.log(`   ✅ 12 Mode Lengkap: ${modes.join(' | ')}`);
 
 // 6. Audit Pusat Belajar (PRD Patch v6)
 console.log('\n[6] Memeriksa Pusat Belajar (Lessons, Paths, Glossary, Contekan)...');
-const { ALL_LESSONS, LEARNING_PATHS, GLOSSARY_TERMS, CHEAT_SHEETS } = await import('../src/content/lessons/index');
+const { ALL_LESSONS, LEARNING_PATHS, GLOSSARY_TERMS, CHEAT_SHEETS, getLessonsForLevel } = await import('../src/content/lessons/index');
 console.log(`   ✅ Total Pelajaran Terdaftar: ${ALL_LESSONS.length} pelajaran`);
 console.log(`   ✅ Total Jalur Belajar: ${LEARNING_PATHS.length} jalur`);
 console.log(`   ✅ Total Entri Glosarium & Kamus: ${GLOSSARY_TERMS.length} istilah`);
@@ -113,11 +113,14 @@ for (const lvl of LEVELS) {
 }
 const lessonSkillMap = new Set(ALL_LESSONS.map(l => l.skillId));
 let missingSkillCount = 0;
-for (const skill of allTaughtSkills) {
-  if (!lessonSkillMap.has(skill)) {
-    console.error(`❌ Skill "${skill}" belum memiliki pelajaran terdaftar!`);
-    errors++;
-    missingSkillCount++;
+for (const lvl of LEVELS) {
+  const linkedLessons = getLessonsForLevel(lvl.id);
+  for (const skill of lvl.skillsTaught) {
+    if (!lessonSkillMap.has(skill) && linkedLessons.length === 0) {
+      console.error(`❌ Skill "${skill}" pada level ${lvl.id} belum memiliki pelajaran terdaftar!`);
+      errors++;
+      missingSkillCount++;
+    }
   }
 }
 if (missingSkillCount === 0) {

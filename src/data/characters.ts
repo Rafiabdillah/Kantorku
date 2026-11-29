@@ -9,6 +9,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-emerald-600',
     personality: 'Tegas, jujur, menghargai ketelitian dan logika praktis',
     greeting: 'Selamat pagi! Kerja rapi dan tepat waktu adalah kunci sukses di PT Maju Sejahtera.',
+    voicePreset: { rate: 0.96, pitch: 0.98, volume: 0.95 },
   },
   dimas: {
     id: 'dimas',
@@ -18,6 +19,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-amber-500',
     personality: 'Ceria, santai, selalu siap sedia kasih tips trik jalan pintas',
     greeting: 'Halo bro/sis! Santai aja, kalau pusing rumus Excel kita ngopi dulu di pantry.',
+    voicePreset: { rate: 1, pitch: 1.02, volume: 0.95 },
   },
   maya: {
     id: 'maya',
@@ -27,6 +29,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-rose-500',
     personality: 'Empatik, suportif, memperhatikan etika komunikasi & kerapian dokumen',
     greeting: 'Halo! Jangan lupa istirahat ya. Kerapian dokumen mencerminkan profesionalisme kamu.',
+    voicePreset: { rate: 0.98, pitch: 1.04, volume: 0.95 },
   },
   intan: {
     id: 'intan',
@@ -36,6 +39,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-indigo-600',
     personality: 'Kritis, analitis, suka kode bersih, anti copy-paste tanpa paham',
     greeting: 'Hai! Jangan panik kalau ketemu error. Error itu cara komputer bilang kamu sedang belajar.',
+    voicePreset: { rate: 0.97, pitch: 1, volume: 0.95 },
   },
   reza: {
     id: 'reza',
@@ -45,6 +49,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-blue-700',
     personality: 'Perfeksionis, sangat teliti hingga dua angka di belakang koma',
     greeting: 'Selisih seratus rupiah pun tetap selisih. Pastikan formulamu otomatis dan dinamis!',
+    voicePreset: { rate: 0.94, pitch: 0.94, volume: 0.95 },
   },
   hendra: {
     id: 'hendra',
@@ -54,6 +59,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-purple-700',
     personality: 'Ketat, menuntut transparansi, tidak suka data yang di-hardcode',
     greeting: 'Saya akan menguji data ini dengan simulasi stres. Tunjukkan integritas workbook Anda.',
+    voicePreset: { rate: 0.93, pitch: 0.92, volume: 0.95 },
   },
   nadia: {
     id: 'nadia',
@@ -63,6 +69,7 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-fuchsia-600',
     personality: 'Dinamis, visual, butuh dashboard & laporan yang enak dibaca presentasi',
     greeting: 'Hai! Grafiknya tolong dibuat menarik ya, biar direksi langsung paham poin utamanya!',
+    voicePreset: { rate: 1, pitch: 1.05, volume: 0.95 },
   },
   klien: {
     id: 'klien',
@@ -72,5 +79,6 @@ export const CHARACTERS: Record<CharacterId, Character> = {
     avatarBg: 'bg-emerald-700',
     personality: 'Tegas, profesional, menghargai komitmen waktu dan kualitas layanan',
     greeting: 'Selamat siang! Kami mengutamakan kepastian jadwal dan integritas kemitraan.',
+    voicePreset: { rate: 0.97, pitch: 0.97, volume: 0.95 },
   },
 };

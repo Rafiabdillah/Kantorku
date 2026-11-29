@@ -5,8 +5,12 @@
  * Objective rule-based checklist validator for professional communication.
  */
 
-import React, { useState, useMemo } from 'react';
-import { Mail, CheckCircle2, AlertCircle, Paperclip, Send, RotateCcw, HelpCircle } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { Mail, CheckCircle2, AlertCircle, Paperclip, Send, RotateCcw, HelpCircle, Volume2, Square } from 'lucide-react';
+import type { CharacterId } from '../../types';
+import { CHARACTERS } from '../../data/characters';
+import { useCharacterSpeech } from '../character/CharacterSpeechControls';
+import { CharacterAvatar } from '../character/CharacterAvatar';
 import { sound } from '../../services/sound';
 
 export interface EmailEditorRequirement {
@@ -29,6 +33,8 @@ export interface EmailEditorProps {
   initialAttachment?: boolean;
   scenarioTitle?: string;
   scenarioBrief?: string;
+  /** Canonical narrator for the scenario briefing; defaults to Ibu Ratna. */
+  characterId?: CharacterId;
   customRequirements?: EmailEditorRequirement[];
   onComplete?: (result: {
     passed: boolean;
@@ -250,9 +256,43 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
   initialAttachment = false,
   scenarioTitle,
   scenarioBrief,
+  characterId = 'klien',
   customRequirements,
   onComplete,
 }) => {
+  const { ownerId: speechOwnerId, snapshot: speechSnapshot, enabled: speechEnabled, play: playSpeech, stop: stopSpeech } = useCharacterSpeech();
+  const speechTextId = useId();
+  const speechStatusId = useId();
+  const briefingCharacter = CHARACTERS[characterId];
+  const narrationText = scenarioBrief ?? '';
+  const hasBrief = Boolean(narrationText.trim());
+  const briefIsSpeaking = speechSnapshot.ownerId === speechOwnerId
+    && speechSnapshot.speaking
+    && speechSnapshot.characterId === briefingCharacter.id
+    && speechSnapshot.text === narrationText.trim();
+  const canPlayBrief = speechSnapshot.supported
+    && speechEnabled
+    && !speechSnapshot.muted
+    && hasBrief
+    && !briefIsSpeaking;
+  const briefSpeechStatus = !speechSnapshot.supported
+    ? (speechSnapshot.explanation ?? 'Narasi suara tidak didukung peramban ini.')
+    : !speechEnabled
+      ? 'Narasi suara karakter dinonaktifkan di pengaturan.'
+      : speechSnapshot.muted
+        ? 'Narasi suara karakter sedang dibisukan.'
+        : briefIsSpeaking
+          ? `${briefingCharacter.name} sedang membacakan briefing.`
+          : speechSnapshot.error
+            ? 'Narasi gagal diputar. Silakan coba lagi.'
+            : hasBrief
+              ? 'Narasi briefing siap diputar.'
+              : 'Belum ada teks briefing untuk dinarasikan.';
+
+  useEffect(() => {
+    stopSpeech();
+  }, [scenarioTitle, narrationText, characterId, stopSpeech]);
+
   const [to, setTo] = useState<string>(initialTo);
   const [cc, setCc] = useState<string>('');
   const [showCc, setShowCc] = useState<boolean>(false);
@@ -327,15 +367,54 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col">
       {/* Scenario Brief Header */}
-      {scenarioTitle && (
+      {(scenarioTitle || hasBrief) && (
         <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-5">
           <div className="flex items-center gap-2 mb-1.5">
             <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-xs font-semibold uppercase tracking-wider">
               Mesin Email Profesional (Domain D12)
             </span>
           </div>
-          <h2 className="text-xl font-bold">{scenarioTitle}</h2>
-          {scenarioBrief && <p className="text-xs text-slate-300 mt-1 leading-relaxed">{scenarioBrief}</p>}
+          {scenarioTitle && <h2 className="text-xl font-bold">{scenarioTitle}</h2>}
+          {hasBrief && (
+            <div className={`flex flex-wrap items-start justify-between gap-3 ${scenarioTitle ? 'mt-2' : ''}`}>
+              <CharacterAvatar id={briefingCharacter.id} size="md" speaking={briefIsSpeaking} />
+              <p id={speechTextId} className="min-w-0 flex-1 text-xs text-slate-300 leading-relaxed">
+                {narrationText}
+              </p>
+              <div
+                role="group"
+                aria-label={`Kontrol narasi briefing ${briefingCharacter.name}`}
+                className="flex shrink-0 items-center gap-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => playSpeech(narrationText, briefingCharacter.voicePreset, briefingCharacter.id)}
+                  disabled={!canPlayBrief}
+                  aria-label={`Putar narasi briefing ${briefingCharacter.name}`}
+                  aria-describedby={`${speechTextId} ${speechStatusId}`}
+                  title={briefSpeechStatus}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 text-[11px] font-bold text-emerald-100 transition hover:bg-emerald-500/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Putar
+                </button>
+                <button
+                  type="button"
+                  onClick={stopSpeech}
+                  disabled={!briefIsSpeaking}
+                  aria-label={`Hentikan narasi briefing ${briefingCharacter.name}`}
+                  aria-describedby={`${speechTextId} ${speechStatusId}`}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-rose-300/40 bg-rose-500/20 px-3 text-[11px] font-bold text-rose-100 transition hover:bg-rose-500/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                  Stop
+                </button>
+              </div>
+            </div>
+          )}
+          <p id={speechStatusId} role="status" aria-live="polite" className="sr-only">
+            {briefSpeechStatus}
+          </p>
         </div>
       )}
 

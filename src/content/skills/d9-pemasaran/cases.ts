@@ -151,6 +151,12 @@ export const D9_CASES: CaseFile[] = [
         A22: { raw: 'Konversi keseluruhan' }, B22: { raw: '', format: 'percent' },
         A23: { raw: 'Rekomendasi anggaran' }, B23: { raw: '' },
       },
+      word: '<h1>Rencana Aksi Pemasaran 4P</h1><p>Draf awal merangkum keluhan kampanye. Lengkapi persona, naskah promosi, kalender, dan kepatuhan iklan.</p>',
+    },
+    wordRequirements: {
+      scale: 'menengah', minWords: 110, requireH1: true, requireH2: true,
+      requireTable: true, minTableRows: 4, requireList: true, requireBold: true,
+      requiredKeywords: ['Buyer Persona', '4P', 'AIDA', 'UU Perlindungan Konsumen', 'BPOM'],
     },
     excelChecks: [
       { cell: 'B15', expected: 5, requiredPrecedents: ['B4', 'B3'], mutation: { cell: 'B4', delta: 5000000, expected: 6 }, format: 'number', message: 'ROAS adalah omzet atribusi dibagi belanja iklan.' },
@@ -175,6 +181,7 @@ export const D9_CASES: CaseFile[] = [
         B22: '=B13/B11',
         B23: '=IF(AND(B15>=3;B18>=3);"Skalakan bertahap";"Optimalkan biaya")',
       },
+      word: '<h2>Buyer Persona dan Bauran 4P</h2><p>Buyer Persona utama adalah pekerja urban berusia 24 hingga 35 tahun yang mencari minuman praktis tanpa komposisi yang menyesatkan. Bauran 4P menawarkan produk herbal dengan harga transparan, penjualan di gerai serta kanal digital, serta promosi edukatif. Unique Value Proposition berbunyi: rasa konsisten, komposisi jelas, dan harga yang mudah dibandingkan.</p><h2>Naskah AIDA</h2><p><strong>Attention:</strong> butuh jeda sehat di sela kerja? <strong>Interest:</strong> kenali komposisi dan cara penyajian setiap varian. <strong>Desire:</strong> pilih rasa favorit dengan informasi gula yang tertulis jelas. <strong>Action:</strong> pesan melalui toko terdekat atau kanal resmi, lalu beri ulasan setelah mencoba.</p><h2>Kalender Konten</h2><table><tbody><tr><th>Minggu</th><th>Kanal</th><th>Tema</th><th>Tujuan</th></tr><tr><td>1</td><td>Instagram</td><td>Edukasi komposisi</td><td>Membangun kepercayaan</td></tr><tr><td>2</td><td>Email</td><td>Perbandingan varian</td><td>Meningkatkan konversi</td></tr><tr><td>3</td><td>Website</td><td>FAQ penyajian</td><td>Mengurangi keraguan</td></tr><tr><td>4</td><td>Meta Ads</td><td>Uji kreatif</td><td>Mengukur skala anggaran</td></tr></tbody></table><h2>Kepatuhan Iklan</h2><ul><li>Klaim kesehatan hanya digunakan apabila didukung bukti dan izin yang relevan.</li><li>Materi yang menyebut efek obat atau penyembuhan tidak dipublikasikan tanpa persetujuan BPOM.</li><li>Harga, persyaratan promo, dan batas waktu ditampilkan tanpa menyembunyikan biaya.</li></ul><p>Tim meninjau setiap kreatif sebelum tayang agar sesuai UU Perlindungan Konsumen. Hasil evaluasi memakai konversi, CAC, dan ROAS, bukan hanya jumlah suka atau impresi.</p>',
     },
     reputationReward: 15,
     xpReward: 250,

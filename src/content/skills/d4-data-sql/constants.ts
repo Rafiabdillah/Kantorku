@@ -21,7 +21,7 @@ const D4_SALE_SEED = [
 
 export const D4_SQL_CONSTANTS = {
   months: ['Jan', 'Feb', 'Mar'] as const,
-  products: ['Laptop', 'Keyboard', 'Mouse'] as const,
+  products: ['Laptop', 'Keyboard', 'Mouse', 'Monitor'] as const,
   sales: D4_SALE_SEED.map((row, index) => ({
     saleId: index + 1,
     saleDate: row[0],

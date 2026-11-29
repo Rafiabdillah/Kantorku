@@ -96,6 +96,9 @@ test.describe('KantorKu full feature simulation', () => {
     await page.getByRole('button', { name: /Kirim & Periksa Jawaban/ }).click();
     await expect(page.getByText('Misi Berhasil Diselesaikan!')).toBeVisible({ timeout: 15000 });
     await expect(page.getByText('Skor 5 Dimensi')).toBeVisible();
+    await page.getByText('Bukti di balik skor', { exact: true }).click();
+    await expect(page.getByText('Nilai sel:', { exact: false })).toBeVisible();
+    await expect(page.getByText('Format sel:', { exact: false })).toBeVisible();
 
     await page.getByRole('button', { name: 'Lanjut ke Kantor' }).click();
     await expect(page.getByRole('heading', { name: /Selamat Datang, Budi Pratama/ })).toBeVisible();
@@ -119,6 +122,9 @@ test.describe('KantorKu full feature simulation', () => {
 
     await expect(page.getByRole('heading', { name: 'Serah Terima Kasus Disetujui!' })).toBeVisible();
     await expect(page.getByText('Debrief: Catatan Mentor Portofolio')).toBeVisible();
+    await page.getByText('Bukti di balik skor', { exact: true }).click();
+    await expect(page.getByText('Klarifikasi dijawab dengan pilihan paling aman.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Serah terima ada, tetapi belum cukup dikembangkan.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Kembali ke Daftar Kasus', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Selamat Datang, Budi Pratama/ })).toBeVisible();
 
@@ -765,8 +771,9 @@ test.describe('KantorKu full feature simulation', () => {
     await expect(page.getByRole('heading', { name: 'Serah Terima Kasus Disetujui!' })).toBeVisible();
     await expect(page.getByText('Skor 5 Dimensi')).toBeVisible();
     const verdict = page.getByRole('dialog');
-    await expect(verdict.getByText('100%', { exact: true })).toHaveCount(2);
-    await expect(verdict.getByText('Belum diukur', { exact: true })).toHaveCount(3);
+    await expect(verdict.getByText('100%', { exact: true })).toHaveCount(3);
+    await expect(verdict.getByText('80%', { exact: true })).toBeVisible();
+    await expect(verdict.getByText('Belum diukur', { exact: true })).toHaveCount(1);
     await expect(page.getByText(/Klarifikasi klien dijawab dengan opsi yang paling aman/)).toBeVisible();
 
     expect(errors).toEqual([]);

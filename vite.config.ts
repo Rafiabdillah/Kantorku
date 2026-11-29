@@ -62,6 +62,7 @@ export default defineConfig(() => {
         scope: base,
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2,wasm,webmanifest}'],
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: 'index.html',
           cleanupOutdatedCaches: true,
           clientsClaim: true,

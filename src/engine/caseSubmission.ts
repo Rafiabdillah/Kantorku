@@ -1,6 +1,12 @@
-import { CaseFile, CaseWorkState } from '../types';
+import { CaseFile, CaseWorkState, ModuleType } from '../types';
 import { evaluateCaseDeliverableAsync, type CaseDeliverableResult } from './caseDeliverable';
-import { evaluateCaseHandover, isHandoverWritten, type CaseEvaluation } from './evaluation';
+import {
+  evaluateCaseHandover,
+  hasAccountabilityStatement,
+  isHandoverDeveloped,
+  isHandoverWritten,
+  type CaseEvaluation,
+} from './evaluation';
 import { isBlankWork } from './submissionGuard';
 
 const SCOPE_CHANGE_HOUR_MS = 60 * 60 * 1000;
@@ -52,6 +58,16 @@ function clarificationIsOptimal(caseItem: CaseFile, answers: Record<string, stri
   );
 }
 
+function caseWorkChanged(
+  caseItem: CaseFile,
+  work: Pick<CaseWorkState, 'sheet' | 'code' | 'word' | 'html' | 'css'>,
+): boolean {
+  const modules = caseItem.deliverables?.length
+    ? Array.from(new Set(caseItem.deliverables.map((deliverable) => deliverable.module)))
+    : [caseItem.module];
+  return modules.some((module: ModuleType) => !isBlankWork(module, caseItem.initialData, work));
+}
+
 export async function evaluateCaseSubmission(
   caseItem: CaseFile,
   work: Pick<CaseWorkState, 'sheet' | 'code' | 'word' | 'html' | 'css' | 'clarificationAnswers' | 'handoverNote' | 'acceptedScopeChanges'>,
@@ -77,17 +93,14 @@ export async function evaluateCaseSubmission(
     (change) => `Terima perubahan lingkup "${change.description}" sebelum mengirim serah terima.`,
   );
   const baseReview = evaluateCaseHandover({
-    workChanged: !isBlankWork(caseItem.module, caseItem.initialData, {
-      sheet: work.sheet,
-      code: work.code,
-      word: work.word,
-      html: work.html,
-      css: work.css,
-    }),
+    workChanged: caseWorkChanged(caseItem, work),
     deliverable,
     clarificationAnswered: clarificationIsAnswered(caseItem, work.clarificationAnswers),
     clarificationOptimal: clarificationIsOptimal(caseItem, work.clarificationAnswers),
+    clarificationRequired: caseItem.clarifyingQuestions.length > 0,
     handoverWritten: isHandoverWritten(work.handoverNote, DEFAULT_HANDOVER_NOTE),
+    handoverDeveloped: isHandoverDeveloped(work.handoverNote),
+    accountabilityWritten: hasAccountabilityStatement(work.handoverNote),
   });
 
   return { ...baseReview, blockers: [...scopeBlockers, ...baseReview.blockers] };

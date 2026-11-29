@@ -10,7 +10,40 @@
  * 5. Store Migration (Legacy v1 localStorage profile migrates safely to v2 with domainMastery)
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { TIERS } from '../../src/types';
+
+async function seedD12Readiness(page: Page, tier: 2 | 3): Promise<void> {
+  await page.evaluate(({ tier, minXp, skillIds }) => {
+    const envelope = JSON.parse(localStorage.getItem('kantorku_game_storage_v1') || '{}');
+    const profileId = envelope.state.activeProfileId;
+    const skillMastery = { ...(envelope.state.profile.skillMastery ?? {}) };
+    const reviewBySkillId = { ...(envelope.state.profile.reviewBySkillId ?? {}) };
+    for (const skillId of skillIds) {
+      skillMastery[skillId] = 100;
+      reviewBySkillId[skillId] = {
+        skillId, sourceId: `${skillId.replace('SKILL', 'LEVEL')}`, score: 100, readiness: 100,
+        attempts: 1, lapses: 0, intervalDays: 1, lastAttemptAt: '2026-11-01T08:00:00.000Z',
+        dueAt: '2099-01-01T00:00:00.000Z', variantIndex: 1,
+      };
+    }
+    const profile = {
+      ...envelope.state.profile, hasCompletedOnboarding: true, currentTier: tier, xp: minXp,
+      skillMastery, reviewBySkillId,
+    };
+    envelope.state.profile = profile;
+    envelope.state.progressByProfileId[profileId] = {
+      ...envelope.state.progressByProfileId[profileId], profile,
+    };
+    localStorage.setItem('kantorku_game_storage_v1', JSON.stringify(envelope));
+  }, {
+    tier,
+    minXp: TIERS[tier].minXp,
+    skillIds: tier === 3 ? ['D12-SKILL-01', 'D12-SKILL-02'] : ['D12-SKILL-01'],
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Peta Keterampilan Profesional' })).toBeVisible();
+}
 
 test.describe('KantorKu Wave S0: Pilot Engines & Semesta Keterampilan Suite', () => {
   // 1. Peta Keterampilan & Goal Wizard (Desktop & Mobile 360px)
@@ -193,6 +226,7 @@ test.describe('KantorKu Wave S0: Pilot Engines & Semesta Keterampilan Suite', ()
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/?autostart=1&view=skills-map');
     await page.waitForLoadState('domcontentloaded');
+    await seedD12Readiness(page, 2);
 
     // Open D12 drilldown modal
     await page.getByRole('heading', { name: 'Komunikasi Profesional & Etiket Kerja' }).click();
@@ -249,6 +283,7 @@ test.describe('KantorKu Wave S0: Pilot Engines & Semesta Keterampilan Suite', ()
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/?autostart=1&view=skills-map');
     await page.waitForLoadState('domcontentloaded');
+    await seedD12Readiness(page, 3);
 
     // Open D12 drilldown modal
     await page.getByRole('heading', { name: 'Komunikasi Profesional & Etiket Kerja' }).click();

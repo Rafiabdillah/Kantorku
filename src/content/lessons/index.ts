@@ -13,6 +13,9 @@ import { WEB_LESSONS_PATCH } from './webLessonsPatch';
 import { CODING_LESSONS_PATCH } from './codingLessonsPatch';
 import { WORD_LESSONS_PATCH } from './wordLessonsPatch';
 import { TIER4_LESSONS } from './tier4Lessons';
+import { SENIOR_LESSONS, TIER4_WORD_LESSONS } from './seniorLessons';
+import { DOMAIN_LESSONS } from './domainLessons';
+import { getSkillById, resolveLessonSkillId } from '../skills';
 
 export * from './paths';
 export * from './glossary';
@@ -28,6 +31,9 @@ export const ALL_LESSONS: Lesson[] = [
   ...CODING_LESSONS,
   ...CODING_LESSONS_PATCH,
   ...TIER4_LESSONS,
+  ...TIER4_WORD_LESSONS,
+  ...SENIOR_LESSONS,
+  ...DOMAIN_LESSONS,
 ];
 
 const lessonsById = new Map<string, Lesson>(ALL_LESSONS.map((l) => [l.id, l]));
@@ -36,11 +42,15 @@ export function getLessonById(id: string): Lesson | undefined {
   return lessonsById.get(id);
 }
 
+export function getLessonCompetencySkillId(lesson: Lesson): string {
+  return resolveLessonSkillId(lesson.skillId, lesson.track);
+}
+
 export function getLessonsForSkill(skillId: string): Lesson[] {
   const norm = skillId.toLowerCase().trim();
   return ALL_LESSONS.filter(
     (l) =>
-      l.skillId.toLowerCase().trim() === norm ||
+      getLessonCompetencySkillId(l).toLowerCase() === norm ||
       l.title.toLowerCase().includes(norm) ||
       l.glossaryTerms.some((g) => g.toLowerCase().includes(norm))
   );

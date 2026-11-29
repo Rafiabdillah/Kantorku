@@ -7,7 +7,9 @@ import { CharacterAvatar } from '../character/CharacterAvatar';
 import { SpreadsheetEditor } from '../editor/SpreadsheetEditor';
 import { WebPreviewEditor } from '../editor/WebPreviewEditor';
 import { CodeScriptEditor } from '../editor/CodeScriptEditor';
-import { CaseFile, CaseWorkState, CellData } from '../../types';
+import { CaseFile, CaseWorkState, CellData, ModuleType } from '../../types';
+import { CHARACTERS } from '../../data/characters';
+import { CharacterSpeechControls } from '../character/CharacterSpeechControls';
 import { sound } from '../../services/sound';
 import confetti from 'canvas-confetti';
 import {
@@ -217,6 +219,14 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
   const [caseReview, setCaseReview] = useState<CaseEvaluation | null>(null);
   const [activeMobileTab, setActiveMobileTab] = useState<'brief' | 'editor' | 'handover'>('editor');
   const [editorExpanded, setEditorExpanded] = useState<boolean>(false);
+  const requiredEditorModules = caseItem.deliverables?.length
+    ? Array.from(new Set(caseItem.deliverables.map((deliverable) => deliverable.module)))
+    : [caseItem.module];
+  const [activeEditorModule, setActiveEditorModule] = useState<ModuleType>(() => (
+    requiredEditorModules.includes(caseItem.module)
+      ? caseItem.module
+      : requiredEditorModules[0]
+  ));
   const workspaceRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -379,6 +389,7 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
         blockers: ['Penilaian atau penyimpanan serah terima belum selesai. Periksa berkas kerja, lalu coba kirim kembali.'],
         notes: [],
         rubric: { ...UNMEASURED_RUBRIC },
+        evidence: {},
       });
     } finally {
       submissionInFlightRef.current = false;
@@ -387,6 +398,27 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
   };
 
   const deadline = formatCaseDeadline(work.deadlineAt, now);
+  const taskNarration = caseItem.emails?.[0]?.body || caseItem.summary;
+  const taskCharacter = CHARACTERS[caseItem.character];
+  const renderActiveEditor = () => {
+    switch (activeEditorModule) {
+      case 'web':
+        return (
+          <WebPreviewEditor
+            html={htmlData}
+            css={cssData}
+            onHtmlChange={(html) => updateDraft({ html })}
+            onCssChange={(css) => updateDraft({ css })}
+          />
+        );
+      case 'coding':
+        return <CodeScriptEditor code={codeData} onChange={(code) => updateDraft({ code })} testCases={caseItem.testCases?.filter((t) => !t.hidden)} />;
+      case 'word':
+        return <WordDocumentEditor content={wordData} onChange={(word) => updateDraft({ word })} readOnly={isEvaluating} />;
+      default:
+        return <SpreadsheetEditor grid={sheetData} onCellChange={handleCellChange} readOnly={isEvaluating} />;
+    }
+  };
   const scopeChanges = getCaseScopeChanges(caseItem);
   const reachedScopeChanges = getReachedScopeChanges(scopeChanges, work.startedAt, now);
   const pendingScopeChangeCount = getUnacceptedReachedScopeChanges(
@@ -502,6 +534,15 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
             activeMobileTab === 'brief' || activeMobileTab === 'handover' ? 'flex' : 'hidden lg:flex'
           }`}
         >
+          {taskCharacter && taskNarration && (
+            <CharacterSpeechControls
+              character={taskCharacter}
+              text={taskNarration}
+              muted={isEvaluating}
+              className="bg-emerald-50/70 border-emerald-200"
+            />
+          )}
+
           {/* Email Channel */}
           {caseItem.emails && caseItem.emails.length > 0 && (
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
@@ -700,21 +741,27 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
             </div>
           )}
           <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+            {requiredEditorModules.length > 1 && (
+              <div role="group" aria-label="Pilih deliverable kasus" className="flex flex-wrap gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl shrink-0">
+                {requiredEditorModules.map((module) => (
+                  <button
+                    key={module}
+                    type="button"
+                    onClick={() => setActiveEditorModule(module)}
+                    aria-pressed={activeEditorModule === module}
+                    className={`min-h-11 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      activeEditorModule === module
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:bg-white/60'
+                    }`}
+                  >
+                    {({ excel: 'Excel', word: 'Word', web: 'Web', coding: 'JavaScript' } as Record<ModuleType, string>)[module]}
+                  </button>
+                ))}
+              </div>
+            )}
             <ErrorBoundary fallbackTitle="Editor Kasus Mengalami Kendala">
-              {caseItem.module === 'web' ? (
-                <WebPreviewEditor
-                  html={htmlData}
-                  css={cssData}
-                  onHtmlChange={(html) => updateDraft({ html })}
-                  onCssChange={(css) => updateDraft({ css })}
-                />
-              ) : caseItem.module === 'coding' ? (
-                <CodeScriptEditor code={codeData} onChange={(code) => updateDraft({ code })} testCases={caseItem.testCases?.filter((t) => !t.hidden)} />
-              ) : caseItem.module === 'word' ? (
-                <WordDocumentEditor content={wordData} onChange={(word) => updateDraft({ word })} readOnly={isEvaluating} />
-              ) : (
-                <SpreadsheetEditor grid={sheetData} onCellChange={handleCellChange} readOnly={isEvaluating} />
-              )}
+              {renderActiveEditor()}
             </ErrorBoundary>
           </div>
         </div>
@@ -800,6 +847,21 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
                 );
               })}
             </div>
+            {caseReview && RUBRIC_DIMENSIONS.some((dimension) => (caseReview.evidence[dimension]?.length ?? 0) > 0) && (
+              <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                <summary className="font-bold text-slate-800 cursor-pointer">Bukti di balik skor</summary>
+                <div className="mt-2 space-y-2">
+                  {RUBRIC_DIMENSIONS.filter((dimension) => (caseReview.evidence[dimension]?.length ?? 0) > 0).map((dimension) => (
+                    <div key={dimension}>
+                      <p className="font-semibold text-slate-700">{RUBRIC_LABELS[dimension]}</p>
+                      <ul className="list-disc pl-4 mt-0.5 space-y-0.5 text-slate-600">
+                        {caseReview.evidence[dimension]?.map((item, index) => <li key={index}>{item}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
             <p className="text-[10px] text-slate-500">
               Dimensi bertuliskan "Belum diukur" belum dinilai otomatis pada kasus ini.
             </p>

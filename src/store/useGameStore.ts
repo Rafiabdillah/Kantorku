@@ -1222,8 +1222,13 @@ export const useGameStore = create<GameState>()(
 
       recordSkillReview: (skillId, sourceId, score) => {
         set((state) => {
-          const review = scheduleSkillReview(state.profile.reviewBySkillId?.[skillId], skillId, sourceId, score);
-          const skillMastery = { ...(state.profile.skillMastery ?? {}), [skillId]: Math.max(state.profile.skillMastery?.[skillId] ?? 0, review.score) };
+          const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : 0;
+          const review = scheduleSkillReview(state.profile.reviewBySkillId?.[skillId], skillId, sourceId, safeScore);
+          const currentMastery = state.profile.skillMastery?.[skillId] ?? 0;
+          const skillMastery = {
+            ...(state.profile.skillMastery ?? {}),
+            [skillId]: safeScore >= MASTERY_THRESHOLD ? Math.max(currentMastery, review.score) : currentMastery,
+          };
           const domainId = skillId.split('-')[0];
           return {
             profile: {
