@@ -443,13 +443,14 @@ export const SettingsCenter: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari pengaturan (cth: margin, koma, font)..."
-              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl pl-10 pr-4 py-2.5 text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
+              className="w-full min-h-[44px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl pl-10 pr-12 py-2.5 text-xs text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                aria-label="Hapus pencarian"
+                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold rounded-xl"
               >
                 ✕
               </button>
@@ -793,7 +794,7 @@ export const SettingsCenter: React.FC = () => {
           )}
 
           {/* Settings Item Cards */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800/80 space-y-5">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-4 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-xs divide-y divide-slate-100 dark:divide-slate-800/80 space-y-5">
             {filteredSettings.length === 0 ? (
               <div className="py-12 text-center space-y-2 text-slate-400">
                 <AlertCircle className="w-8 h-8 mx-auto text-slate-300" />
@@ -829,7 +830,7 @@ export const SettingsCenter: React.FC = () => {
                     </div>
 
                     {/* Interactive Input by Type */}
-                    <div className="flex items-center gap-2.5 shrink-0 self-end md:self-auto">
+                    <div className="flex w-full min-w-0 items-center gap-2.5 self-end md:w-auto md:min-w-0 md:shrink-0 md:self-auto">
                       {def.type === 'boolean' && (
                         <button
                           type="button"
@@ -860,7 +861,7 @@ export const SettingsCenter: React.FC = () => {
                               aria-describedby="character-voice-help"
                               value={savedCharacterVoiceUri}
                               onChange={(e) => handleCharacterVoiceChange(e.target.value)}
-                              className="min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                              className="min-h-[44px] min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
                             >
                               <option value="">Otomatis (suara Indonesia paling natural)</option>
                               {savedCharacterVoiceMissing && (
@@ -909,7 +910,7 @@ export const SettingsCenter: React.FC = () => {
                             }
                             set(def.key, val);
                           }}
-                          className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer max-w-xs"
+                          className="min-h-[44px] min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer md:flex-none md:w-auto md:max-w-xs"
                         >
                           {def.options.map((opt) => (
                             <option key={String(opt.value)} value={opt.value}>
@@ -920,7 +921,7 @@ export const SettingsCenter: React.FC = () => {
                       )}
 
                       {def.type === 'slider' && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2 md:flex-none">
                           <input aria-label={def.label}
                             type="range"
                             min={def.min ?? 0}
@@ -928,7 +929,7 @@ export const SettingsCenter: React.FC = () => {
                             step={def.step ?? 1}
                             value={curVal}
                             onChange={(e) => set(def.key, Number(e.target.value))}
-                            className="w-28 accent-emerald-600 cursor-pointer"
+                            className="h-11 w-28 accent-emerald-600 cursor-pointer"
                           />
                           <span className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 w-12 text-right">
                             {curVal} {def.unit || ''}
@@ -941,7 +942,7 @@ export const SettingsCenter: React.FC = () => {
                           type="text"
                           value={curVal}
                           onChange={(e) => set(def.key, e.target.value)}
-                          className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 w-44"
+                          className="min-h-[44px] min-w-0 flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-2 px-3 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 md:flex-none md:w-44"
                         />
                       )}
 

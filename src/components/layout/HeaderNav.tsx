@@ -115,10 +115,10 @@ export const HeaderNav: React.FC = () => {
           <div className="flex sm:hidden items-center gap-2 min-w-0">
             <BrandLogoIcon className="w-7 h-7 rounded-xl shadow-sm shrink-0" />
             <div className="min-w-0">
-              <div className="font-black text-sm tracking-tight text-slate-900 leading-none">
+              <div className="font-black text-sm tracking-tight text-slate-900 dark:text-slate-50 leading-none">
                 KantorKu
               </div>
-              <div className="hidden min-[360px]:block text-[11px] text-slate-600 font-semibold tracking-wider uppercase mt-0.5">
+              <div className="hidden min-[390px]:block text-[11px] text-slate-600 dark:text-slate-400 font-semibold tracking-wider uppercase mt-0.5">
                 PT Maju Sejahtera
               </div>
             </div>
@@ -181,7 +181,7 @@ export const HeaderNav: React.FC = () => {
 
           {/* XP Badge (mobile compact) */}
           <div
-            className="flex md:hidden items-center justify-center gap-1 px-2 py-1.5 bg-indigo-50 border border-indigo-200/70 rounded-xl text-indigo-900 min-h-[44px]"
+            className="hidden min-[360px]:flex md:hidden items-center justify-center gap-1 px-2 py-1.5 bg-indigo-50 border border-indigo-200/70 rounded-xl text-indigo-900 min-h-[44px]"
             title="Total XP"
             aria-label={`Total XP: ${profile.xp.toLocaleString('id-ID')}`}
           >
@@ -376,7 +376,7 @@ export const HeaderNav: React.FC = () => {
           </div>
 
           {/* Nav list - 2 columns grid for easy thumb reach */}
-          <div className="flex-1 overflow-y-auto px-4 pb-6">
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
             <div className="grid grid-cols-2 gap-2">
               {navItems.map((item) => {
                 const isActive = currentView === item.view;

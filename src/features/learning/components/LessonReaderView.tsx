@@ -358,7 +358,7 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
     >
       {/* Top Header & Toolbars */}
       <div className="bg-white rounded-3xl p-4 md:p-5 border border-slate-200/80 shadow-xs flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -384,7 +384,7 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
           </div>
 
           {/* Quick Actions (Audio, Text Size, Bookmark, Focus) */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             {speechSupported && (
               <button
                 type="button"
@@ -416,8 +416,9 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                 setFontSize(next);
                 learningRepo.setFontSize(next);
               }}
-              className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition cursor-pointer"
               title="Ubah Ukuran Teks"
+              aria-label="Ubah ukuran teks"
             >
               A{fontSize === 'xl' ? '++' : fontSize === 'lg' ? '+' : ''}
             </button>
@@ -425,12 +426,14 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
             <button
               type="button"
               onClick={() => learningRepo.toggleBookmark(lesson.id)}
-              className={`p-2 rounded-xl border transition cursor-pointer ${
+              className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center p-2 rounded-xl border transition cursor-pointer ${
                 isBookmarked
                   ? 'bg-amber-50 border-amber-300 text-amber-700'
                   : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-500'
               }`}
               title="Tandai / Simpan Pelajaran"
+              aria-label={isBookmarked ? 'Hapus penanda pelajaran' : 'Tandai dan simpan pelajaran'}
+              aria-pressed={isBookmarked}
             >
               <Bookmark className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`} />
             </button>
@@ -438,8 +441,10 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
             <button
               type="button"
               onClick={() => setShowNotesDrawer(!showNotesDrawer)}
-              className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
               title="Catatan Pribadi"
+              aria-label="Catatan pribadi"
+              aria-expanded={showNotesDrawer}
             >
               <StickyNote className="w-4 h-4" />
             </button>
@@ -450,8 +455,9 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                 sound.playClick();
                 window.print();
               }}
-              className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
               title="Cetak / Simpan Pelajaran ke PDF"
+              aria-label="Cetak atau simpan pelajaran ke PDF"
             >
               <Printer className="w-4 h-4" />
             </button>
@@ -459,8 +465,10 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
             <button
               type="button"
               onClick={() => setIsFocusMode(!isFocusMode)}
-              className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
               title={isFocusMode ? 'Keluar Mode Fokus' : 'Mode Fokus Bebas Gangguan'}
+              aria-label={isFocusMode ? 'Keluar mode fokus' : 'Masuk mode fokus'}
+              aria-pressed={isFocusMode}
             >
               {isFocusMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>

@@ -75,7 +75,7 @@ export const AboutView: React.FC = () => {
                                   href={match[2]}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex w-fit items-center gap-1 min-h-[44px] font-semibold text-blue-700 underline sm:min-h-[28px]"
+                                  className="inline-flex w-fit items-center gap-1 min-h-[44px] font-semibold text-blue-700 underline"
                                 >
                                   Buka rujukan <ExternalLink className="h-3 w-3" />
                                 </a>
