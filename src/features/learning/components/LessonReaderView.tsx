@@ -9,9 +9,10 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Lesson, LearningMode, FontSizeSetting } from '../types';
 import { learningRepo } from '../learningRepo';
 import { isQuizAnswerCorrect, scoreQuiz } from '../quizScoring';
-import { InteractiveMiniEditor } from './InteractiveMiniEditor';
+import { InteractiveMiniEditor, resolveLessonTargetCell } from './InteractiveMiniEditor';
 import { CHARACTERS } from '../../../data/characters';
 import { CharacterAvatar } from '../../../components/character/CharacterAvatar';
+import { TaskBrief } from '../../../components/common/TaskBrief';
 import { useCharacterSpeech } from '../../../components/character/CharacterSpeechControls';
 import { characterSpeech } from '../../../services/characterSpeech';
 import { sound } from '../../../services/sound';
@@ -83,6 +84,8 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   const [quizAnswers, setQuizAnswers] = useState<Record<string, unknown>>({});
   const [quizScores, setQuizScores] = useState<Record<number, number>>({});
   const [quizCompletionWarning, setQuizCompletionWarning] = useState<string | null>(null);
+  const [validatedPracticeSteps, setValidatedPracticeSteps] = useState<Record<number, boolean>>({});
+  const [isEvaluatingPractice, setIsEvaluatingPractice] = useState(false);
 
   // Mandiri Mode Collapsible Accordion State
   const [mandiriExpanded, setMandiriExpanded] = useState<boolean>(false);
@@ -174,6 +177,14 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
   const activeStep = lesson.steps[currentStep] || lesson.steps[0];
   const isBookmarked = learningState.bookmarkedLessonIds.includes(lesson.id);
   const quizStepIndexes = lesson.steps.flatMap((step, index) => (step.type === 'kuis' ? [index] : []));
+  const requiredPracticeSteps = lesson.steps.flatMap((step, index) => (
+    step.type === 'coba-sendiri' && (step.expectedFormula !== undefined || step.expectedOutput !== undefined)
+      ? [index]
+      : []
+  ));
+  const isPracticeStepPassed = (stepIndex: number) => (
+    validatedPracticeSteps[stepIndex] === true || progress.completedSteps.includes(stepIndex)
+  );
   const activeQuizScore = quizScores[currentStep];
   const isActiveQuizSubmitted = activeStep.type === 'kuis' && activeQuizScore !== undefined;
   const activeQuizAnswers =
@@ -208,15 +219,35 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
     sound.playClick();
   };
 
+  const handlePracticeValidation = (passed: boolean) => {
+    setValidatedPracticeSteps((previous) => {
+      const next = { ...previous };
+      if (passed) next[currentStep] = true;
+      else delete next[currentStep];
+      return next;
+    });
+  };
+
   // Handle Step Navigation
   const handleNextStep = () => {
+    if (isEvaluatingPractice) return;
     sound.playClick();
+    if (requiredPracticeSteps.includes(currentStep) && !isPracticeStepPassed(currentStep)) {
+      setQuizCompletionWarning('Selesaikan dan periksa latihan interaktif ini sebelum lanjut.');
+      return;
+    }
     learningRepo.markStepCompleted(lesson.id, currentStep);
 
     if (currentStep + 1 < totalSteps) {
       setCurrentStep(currentStep + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
+      const missingPracticeStep = requiredPracticeSteps.find((stepIndex) => !isPracticeStepPassed(stepIndex));
+      if (missingPracticeStep !== undefined) {
+        setQuizCompletionWarning('Selesaikan semua latihan interaktif sebelum menandai pelajaran ini selesai.');
+        setCurrentStep(missingPracticeStep);
+        return;
+      }
       const missingQuizStep = quizStepIndexes.find((stepIndex) => quizScores[stepIndex] === undefined);
       if (missingQuizStep !== undefined) {
         setQuizCompletionWarning('Selesaikan semua kuis sebelum menandai pelajaran ini selesai.');
@@ -534,7 +565,8 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
                   sound.playClick();
                   setCurrentStep(idx);
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                disabled={isEvaluatingPractice}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
                   isCurrent
                     ? 'bg-emerald-700 text-white shadow-xs'
                     : isStepCompleted
@@ -647,6 +679,17 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
         </div>
       )}
 
+      <TaskBrief
+        briefKey={lesson.id}
+        text={introDialogue || lesson.objectives[0] || (
+          'instruction' in activeStep ? activeStep.instruction
+            : 'content' in activeStep ? activeStep.content : activeStep.title
+        )}
+        title="Brief Pembelajaran"
+        character={introCharacter ?? undefined}
+        className="mb-4"
+      />
+
       {/* Main Step Content Card */}
       <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200/80 shadow-sm flex flex-col gap-6">
         {/* Step Title Header */}
@@ -703,10 +746,12 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
           <div className="space-y-4">
             <p className={`text-slate-700 ${getFontSizeClass()}`}>{activeStep.explanation}</p>
             <InteractiveMiniEditor
+              key={`example-${lesson.id}-${currentStep}`}
               editorType={activeStep.editorType}
               initialData={activeStep.initialData}
               expectedResult={activeStep.expectedResult}
               walkthrough={activeStep.walkthrough}
+              onEvaluatingChange={setIsEvaluatingPractice}
             />
           </div>
         )}
@@ -718,11 +763,24 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
               🎯 <strong>Instruksi Mandiri:</strong> {activeStep.instruction}
             </div>
             <InteractiveMiniEditor
+              key={`practice-${lesson.id}-${currentStep}`}
               editorType={activeStep.editorType}
               initialData={activeStep.initialData}
-              expectedResult={activeStep.expectedOutput || activeStep.expectedFormula}
+              expectedResult={activeStep.editorType === 'coding' ? undefined : activeStep.expectedOutput}
+              expectedFormula={activeStep.editorType === 'excel' ? activeStep.expectedFormula : undefined}
+              targetCell={activeStep.editorType === 'excel' ? resolveLessonTargetCell(activeStep.validationHint, activeStep.targetCell) : undefined}
+              expectedCodeFragment={activeStep.editorType === 'coding' ? activeStep.expectedOutput ?? activeStep.expectedFormula : undefined}
+              expectedFunctionName={activeStep.editorType === 'coding' ? activeStep.expectedFunctionName : undefined}
+              codeTestCases={activeStep.editorType === 'coding' ? activeStep.codeTestCases : undefined}
               instruction={activeStep.validationHint}
+              onValidate={handlePracticeValidation}
+              onEvaluatingChange={setIsEvaluatingPractice}
             />
+            {requiredPracticeSteps.includes(currentStep) && isPracticeStepPassed(currentStep) && (
+              <p role="status" className="text-xs font-bold text-emerald-700">
+                Latihan lolos. Kamu bisa lanjut ke langkah berikutnya.
+              </p>
+            )}
           </div>
         )}
 
@@ -926,9 +984,9 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
           <button
             type="button"
             onClick={handlePrevStep}
-            disabled={currentStep === 0}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-              currentStep === 0
+            disabled={currentStep === 0 || isEvaluatingPractice}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 disabled:cursor-not-allowed ${
+              currentStep === 0 || isEvaluatingPractice
                 ? 'opacity-40 cursor-not-allowed text-slate-500'
                 : 'bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer'
             }`}
@@ -940,7 +998,9 @@ export const LessonReaderView: React.FC<LessonReaderViewProps> = ({
           <button
             type="button"
             onClick={handleNextStep}
-            className="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20"
+            disabled={isEvaluatingPractice}
+            aria-busy={isEvaluatingPractice}
+            className="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <span>{currentStep + 1 === totalSteps ? 'Selesaikan Pelajaran' : 'Lanjut Langkah Berikutnya'}</span>
             <ArrowRight className="w-4 h-4" />

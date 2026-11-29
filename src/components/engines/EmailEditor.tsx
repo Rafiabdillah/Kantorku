@@ -5,12 +5,13 @@
  * Objective rule-based checklist validator for professional communication.
  */
 
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Mail, CheckCircle2, AlertCircle, Paperclip, Send, RotateCcw, HelpCircle, Volume2, Square } from 'lucide-react';
 import type { CharacterId } from '../../types';
 import { CHARACTERS } from '../../data/characters';
 import { useCharacterSpeech } from '../character/CharacterSpeechControls';
 import { CharacterAvatar } from '../character/CharacterAvatar';
+import { TaskBrief } from '../common/TaskBrief';
 import { sound } from '../../services/sound';
 
 export interface EmailEditorRequirement {
@@ -49,8 +50,10 @@ export const DEFAULT_EMAIL_REQUIREMENTS: EmailEditorRequirement[] = [
     label: 'Alamat Penerima Jelas',
     description: 'Format penerima valid (contoh: nama@perusahaan.com)',
     validator: ({ to }) => {
-      const trimmed = to.trim();
-      const passed = trimmed.length > 3 && (trimmed.includes('@') || trimmed.length > 5);
+      const recipients = to.trim().split(/[,;]/).map((recipient) => recipient.trim()).filter(Boolean);
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+      const namePattern = /^\p{L}[\p{L}.'-]*(?:\s+\p{L}[\p{L}.'-]*){0,4}$/u;
+      const passed = recipients.length > 0 && recipients.every((recipient) => emailPattern.test(recipient) || namePattern.test(recipient));
       return {
         passed,
         tip: passed ? undefined : 'Tuliskan nama atau email penerima yang dituju.',
@@ -300,6 +303,7 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
   const [body, setBody] = useState<string>(initialBody);
   const [hasAttachment, setHasAttachment] = useState<boolean>(initialAttachment);
   const [submitted, setSubmitted] = useState<boolean>(false);
+  const completedRef = useRef(false);
 
   const requirements = customRequirements || DEFAULT_EMAIL_REQUIREMENTS;
 
@@ -325,10 +329,11 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
 
   const passedCount = isDraftUnchanged ? 0 : validationResults.filter((r) => r.passed).length;
   const totalCount = validationResults.length;
-  const allPassed = !isDraftUnchanged && passedCount === totalCount;
-  const scorePercent = isDraftUnchanged ? 0 : Math.round((passedCount / totalCount) * 100);
+  const allPassed = !isDraftUnchanged && totalCount > 0 && passedCount === totalCount;
+  const scorePercent = isDraftUnchanged || totalCount === 0 ? 0 : Math.round((passedCount / totalCount) * 100);
 
   const handleSend = () => {
+    if (completedRef.current) return;
     setSubmitted(true);
     if (isDraftUnchanged) {
       sound.playError();
@@ -343,6 +348,7 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
     }
 
     if (allPassed) {
+      completedRef.current = true;
       sound.playSuccess();
     } else {
       sound.playError();
@@ -357,7 +363,10 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
   };
 
   const handleReset = () => {
+    completedRef.current = false;
     setTo(initialTo);
+    setCc('');
+    setShowCc(false);
     setSubject(initialSubject);
     setBody(initialBody);
     setHasAttachment(initialAttachment);
@@ -366,6 +375,15 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col">
+      {hasBrief && (
+        <TaskBrief
+          briefKey={`${scenarioTitle ?? 'email'}:${characterId}`}
+          text={narrationText}
+          title="Brief Email"
+          character={{ id: briefingCharacter.id, name: briefingCharacter.name }}
+          className="m-4 mb-0"
+        />
+      )}
       {/* Scenario Brief Header */}
       {(scenarioTitle || hasBrief) && (
         <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-5">
@@ -378,9 +396,7 @@ export const EmailEditor: React.FC<EmailEditorProps> = ({
           {hasBrief && (
             <div className={`flex flex-wrap items-start justify-between gap-3 ${scenarioTitle ? 'mt-2' : ''}`}>
               <CharacterAvatar id={briefingCharacter.id} size="md" speaking={briefIsSpeaking} />
-              <p id={speechTextId} className="min-w-0 flex-1 text-xs text-slate-300 leading-relaxed">
-                {narrationText}
-              </p>
+              <p id={speechTextId} className="sr-only">{narrationText}</p>
               <div
                 role="group"
                 aria-label={`Kontrol narasi briefing ${briefingCharacter.name}`}

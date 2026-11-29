@@ -2,19 +2,21 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Play, CheckCircle2, XCircle, Terminal, AlertTriangle, Code2 } from 'lucide-react';
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Compartment } from '@codemirror/state';
 import { javascript } from '@codemirror/lang-javascript';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { runCodeWithTests, extractFunctionName, TestCase, CodeExecutionResult } from '../../engine/codeSandbox';
 import { sound } from '../../services/sound';
-import { settingsRepo } from '../../features/settings/settingsRepository';
+import { useSettings } from '../../features/settings/useSettings';
 
 interface CodeScriptEditorProps {
   code: string;
   onChange: (newCode: string) => void;
   testCases?: TestCase[];
   onTestCompletion?: (passed: boolean) => void;
+  readOnly?: boolean;
+  ungraded?: boolean;
 }
 
 export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
@@ -22,11 +24,32 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
   onChange,
   testCases = [],
   onTestCompletion,
+  readOnly = false,
+  ungraded = false,
 }) => {
+  const { settings } = useSettings();
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [result, setResult] = useState<CodeExecutionResult | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const editableCompartment = useRef(new Compartment()).current;
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
+  const runGenerationRef = useRef(0);
+  const codeRef = useRef(code);
+  const lastEmittedCodeRef = useRef(code);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onTestCompletionRef = useRef(onTestCompletion);
+  onTestCompletionRef.current = onTestCompletion;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runGenerationRef.current += 1;
+    };
+  }, []);
 
   // Initialize CodeMirror 6 editor
   useEffect(() => {
@@ -36,11 +59,22 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
       if (update.docChanged) {
         sound.playTyping();
         const newCode = update.state.doc.toString();
-        onChange(newCode);
+        codeRef.current = newCode;
+        lastEmittedCodeRef.current = newCode;
+        setResult(null);
+        onChangeRef.current(newCode);
       }
     });
 
-    const tabSize = settingsRepo.get('code_tab_size', 2);
+    const tabSize = Number(settings.code_tab_size) === 4 ? 4 : 2;
+    const fontFamily = {
+      jetbrains_mono: '"JetBrains Mono", ui-monospace, monospace',
+      fira_code: '"Fira Code", ui-monospace, monospace',
+      consolas: 'Consolas, ui-monospace, monospace',
+      source_code_pro: '"Source Code Pro", ui-monospace, monospace',
+    }[String(settings.code_font_family)] || 'ui-monospace, monospace';
+    const theme = String(settings.code_theme || 'one_dark');
+    const lightTheme = theme === 'github_light';
 
     const state = EditorState.create({
       doc: code,
@@ -48,7 +82,8 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
         basicSetup,
         EditorView.contentAttributes.of({ 'aria-label': 'Editor kode JavaScript' }),
         javascript(),
-        oneDark,
+        ...(lightTheme ? [] : [oneDark]),
+        editableCompartment.of(EditorView.editable.of(!(readOnly || runningRef.current))),
         EditorView.lineWrapping,
         EditorState.tabSize.of(tabSize),
         keymap.of([indentWithTab, ...defaultKeymap]),
@@ -57,7 +92,9 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
           '&': {
             height: '100%',
             fontSize: '13px',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            fontFamily,
+            color: lightTheme ? '#1e293b' : theme === 'dracula' ? '#f8f8f2' : '#e2e8f0',
+            backgroundColor: lightTheme ? '#ffffff' : theme === 'dracula' ? '#282a36' : '#090d16',
           },
           '.cm-scroller': {
             overflow: 'auto',
@@ -86,39 +123,67 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [settings.code_tab_size, settings.code_font_family, settings.code_theme]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: editableCompartment.reconfigure(EditorView.editable.of(!(readOnly || isRunning))),
+    });
+  }, [readOnly, isRunning, editableCompartment]);
 
   // Update external changes if CodeMirror doc differs
   useEffect(() => {
     const view = viewRef.current;
-    if (view && !view.hasFocus) {
-      const currentDoc = view.state.doc.toString();
-      if (currentDoc !== code) {
-        view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: code },
-        });
-      }
+    if (code === lastEmittedCodeRef.current) return;
+    codeRef.current = code;
+    lastEmittedCodeRef.current = code;
+    runGenerationRef.current += 1;
+    setResult(null);
+    if (!view) return;
+    const currentDoc = view.state.doc.toString();
+    if (currentDoc !== code) {
+      view.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: code },
+      });
     }
   }, [code]);
 
   const handleRun = async () => {
+    if (runningRef.current || readOnly) return;
+    runningRef.current = true;
+    const generation = ++runGenerationRef.current;
     setIsRunning(true);
+    setResult(null);
     sound.playClick();
 
-    // Extract function name from first test or default
-    const currentCode = viewRef.current ? viewRef.current.state.doc.toString() : code;
+    const currentCode = codeRef.current;
     const fnName = extractFunctionName(currentCode);
 
-    const res = await runCodeWithTests(currentCode, testCases, fnName);
+    let res: CodeExecutionResult;
+    try {
+      res = await runCodeWithTests(currentCode, testCases, fnName, {
+        allowUngraded: ungraded,
+        timeoutMs: Number(settings.code_timeout_seconds) * 1000,
+      });
+    } finally {
+      runningRef.current = false;
+      if (mountedRef.current) setIsRunning(false);
+    }
+    if (!mountedRef.current || generation !== runGenerationRef.current) return;
+    if (settings.code_error_translation === false) res.friendlyError = undefined;
     setResult(res);
-    setIsRunning(false);
 
+    if (ungraded) {
+      if (res.success) sound.playSuccess();
+      else sound.playError();
+      return;
+    }
     if (res.success) {
       sound.playSuccess();
-      onTestCompletion?.(true);
+      onTestCompletionRef.current?.(true);
     } else {
       sound.playError();
-      onTestCompletion?.(false);
+      onTestCompletionRef.current?.(false);
     }
   };
 
@@ -136,11 +201,12 @@ export const CodeScriptEditor: React.FC<CodeScriptEditorProps> = ({
         <button
           type="button"
           onClick={handleRun}
-          disabled={isRunning}
+          disabled={isRunning || readOnly}
+          aria-busy={isRunning}
           className="flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-sans font-semibold text-xs shadow-md transition active:scale-95 disabled:opacity-50 cursor-pointer touch-manipulation shrink-0"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
-          <span>{isRunning ? 'Mengeksekusi...' : 'Jalankan & Tes'}</span>
+          <span>{isRunning ? 'Mengeksekusi...' : ungraded ? 'Jalankan' : 'Jalankan & Tes'}</span>
         </button>
       </div>
 

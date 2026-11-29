@@ -136,7 +136,7 @@ export const ZenModeView: React.FC = () => {
           <SpreadsheetEditor grid={excelGrid} onCellChange={handleCellChange} />
         )}
         {activeTool === 'coding' && (
-          <CodeScriptEditor code={code} onChange={(c) => setCode(c)} />
+          <CodeScriptEditor code={code} onChange={(c) => setCode(c)} ungraded />
         )}
         {activeTool === 'word' && (
           <WordDocumentEditor content={wordDoc} onChange={(w) => setWordDoc(w)} />

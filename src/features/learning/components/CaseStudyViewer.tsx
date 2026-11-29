@@ -8,6 +8,7 @@
 import React, { useState } from 'react';
 import { CASE_STUDIES } from '../../../content/lessons/caseStudies';
 import { CaseStudyComparison, CaseStudyAnnotation } from '../types';
+import { TaskBrief } from '../../../components/common/TaskBrief';
 import {
   FileText,
   AlertTriangle,
@@ -101,6 +102,12 @@ export const CaseStudyViewer: React.FC<CaseStudyViewerProps> = ({
           </div>
         </div>
       </div>
+
+      <TaskBrief
+        briefKey={activeCase.id}
+        text={activeCase.summary}
+        title="Brief Bedah Kasus"
+      />
 
       {/* Interactive Click Annotations Bar */}
       <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-md flex flex-col gap-2.5">

@@ -253,7 +253,7 @@ test.describe('KantorKu character narration in Chromium', () => {
     await page.getByRole('button', { name: 'Mulai Latihan' }).first().click();
 
     const level = D12_LEVELS[0];
-    await expect(page.getByText(level.scenarioBrief, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('task-brief')).toContainText(level.scenarioBrief);
     expect(await spokenEvents(page)).toHaveLength(0);
 
     await page.getByRole('button', { name: 'Putar narasi briefing Ibu Ratna' }).click();

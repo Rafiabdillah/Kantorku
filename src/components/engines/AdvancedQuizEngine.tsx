@@ -5,7 +5,7 @@
  * Multi-format analytical assessment: Reordering, Matching, Error Spotting, Hotspot.
  */
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { sound } from '../../services/sound';
 import {
   HelpCircle,
@@ -99,8 +99,11 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
   const [userAnswers, setUserAnswers] = useState<Record<string, any>>({});
   const [evaluated, setEvaluated] = useState<Record<string, { passed: boolean; tip: string }>>({});
   const [showResult, setShowResult] = useState<boolean>(false);
+  const [finalResult, setFinalResult] = useState<{ score: number; total: number; passed: boolean; mistakes: string[] } | null>(null);
+  const completedRef = useRef(false);
 
   const currentQ = questions[currentIndex];
+  if (!currentQ) return <div role="alert" className="p-4 text-xs font-bold text-rose-700">Kuis ini belum memiliki soal.</div>;
 
   // Question Specific State & Handlers
 
@@ -198,10 +201,12 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
   };
 
   const handleNext = () => {
+    if (completedRef.current) return;
     sound.playClick();
     if (currentIndex < questions.length - 1) {
       setCurrentIndex((i) => i + 1);
     } else {
+      completedRef.current = true;
       setShowResult(true);
       const total = questions.length;
       let scoreCount = 0;
@@ -215,19 +220,51 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
         }
       }
 
-      const scorePercent = Math.round((scoreCount / total) * 100);
-      if (onComplete) {
-        onComplete({
-          score: scorePercent,
-          total,
-          passed: scorePercent >= 70,
-          mistakes,
-        });
-      }
+      const scorePercent = total > 0 ? Math.round((scoreCount / total) * 100) : 0;
+      const result = {
+        score: scorePercent,
+        total,
+        passed: scorePercent >= 70,
+        mistakes,
+      };
+      setFinalResult(result);
+      onComplete?.(result);
     }
   };
 
   const isCurrentEvaluated = !!evaluated[currentQ.id];
+
+  const handleRestart = () => {
+    completedRef.current = false;
+    setCurrentIndex(0);
+    setUserAnswers({});
+    setEvaluated({});
+    setFinalResult(null);
+    setShowResult(false);
+  };
+
+  if (showResult && finalResult) {
+    return (
+      <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-6 space-y-4" role="status" aria-live="polite">
+        <div className="flex items-center gap-3">
+          {finalResult.passed ? <CheckCircle2 className="w-8 h-8 text-emerald-600" /> : <AlertTriangle className="w-8 h-8 text-rose-600" />}
+          <div>
+            <h2 className="text-xl font-black text-slate-900">{finalResult.passed ? 'Kuis Lulus' : 'Kuis Belum Lulus'}</h2>
+            <p className="text-xs text-slate-600">Skor akhir {finalResult.score}% • {finalResult.total - finalResult.mistakes.length}/{finalResult.total} jawaban benar</p>
+          </div>
+        </div>
+        {finalResult.mistakes.length > 0 && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
+            <p className="font-bold mb-2">Materi yang perlu dipelajari lagi:</p>
+            <ul className="list-disc pl-5 space-y-1">{finalResult.mistakes.map((mistake) => <li key={mistake}>{mistake}</li>)}</ul>
+          </div>
+        )}
+        <button type="button" onClick={handleRestart} className="min-h-11 px-5 rounded-2xl bg-slate-900 text-white font-bold text-xs">
+          Mulai Ulang Kuis
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col">
@@ -279,8 +316,9 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
                       type="button"
                       disabled={idx === 0 || isCurrentEvaluated}
                       onClick={() => handleMoveOrderItem(idx, 'up')}
-                      className="p-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 border border-slate-200 text-slate-600"
+                      className="min-h-11 min-w-11 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 border border-slate-200 text-slate-600 flex items-center justify-center"
                       title="Geser ke atas"
+                      aria-label={`Naikkan ${item.text}`}
                     >
                       <MoveUp className="w-3.5 h-3.5" />
                     </button>
@@ -288,8 +326,9 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
                       type="button"
                       disabled={idx === currentOrder.length - 1 || isCurrentEvaluated}
                       onClick={() => handleMoveOrderItem(idx, 'down')}
-                      className="p-1.5 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 border border-slate-200 text-slate-600"
+                      className="min-h-11 min-w-11 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-30 border border-slate-200 text-slate-600 flex items-center justify-center"
                       title="Geser ke bawah"
+                      aria-label={`Turunkan ${item.text}`}
                     >
                       <MoveDown className="w-3.5 h-3.5" />
                     </button>
@@ -353,17 +392,20 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
               {currentQ.contextSnippet.lines.map((line) => {
                 const isSelected = currentSelectedErrors.includes(line.id);
                 return (
-                  <div
+                  <button
                     key={line.id}
-                    onClick={() => !isCurrentEvaluated && handleToggleErrorLine(line.id)}
-                    className={`p-2 rounded-xl cursor-pointer transition-all leading-relaxed ${
+                    type="button"
+                    disabled={isCurrentEvaluated}
+                    aria-pressed={isSelected}
+                    onClick={() => handleToggleErrorLine(line.id)}
+                    className={`w-full text-left min-h-11 p-2 rounded-xl transition-all leading-relaxed disabled:cursor-default ${
                       isSelected
                         ? 'bg-rose-500/25 border border-rose-500/60 text-rose-200 font-semibold'
                         : 'hover:bg-slate-800/80 border border-transparent'
                     }`}
                   >
                     {line.text}
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -434,7 +476,7 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
               <button
                 type="button"
                 onClick={handleEvaluateCurrent}
-                className="px-5 py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition-all shadow-emerald-600/20"
+                className="min-h-11 px-5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition-all shadow-emerald-600/20"
               >
                 Cek Jawaban
               </button>
@@ -442,7 +484,7 @@ export const AdvancedQuizEngine: React.FC<AdvancedQuizEngineProps> = ({
               <button
                 type="button"
                 onClick={handleNext}
-                className="px-5 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition-all"
+                className="min-h-11 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition-all"
               >
                 {currentIndex < questions.length - 1 ? 'Soal Berikutnya →' : 'Lihat Hasil Akhir'}
               </button>

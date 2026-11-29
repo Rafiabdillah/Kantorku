@@ -6,6 +6,8 @@
  * Enforces 3s execution timeout, DOM / network / storage isolation, and console caps.
  */
 
+import { parse } from 'acorn';
+
 export interface TestCase {
   description: string;
   input?: any[];
@@ -29,6 +31,11 @@ export interface CodeExecutionResult {
   error?: string;
   friendlyError?: string;
   executionTimeMs: number;
+}
+
+export interface CodeExecutionOptions {
+  allowUngraded?: boolean;
+  timeoutMs?: number;
 }
 
 const VALID_IDENTIFIER_REGEX = /^[A-Za-z_$][\w$]*$/;
@@ -57,6 +64,30 @@ function createExecutionToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function containsDynamicImport(code: string): boolean {
+  try {
+    const ast = parse(code, {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowReturnOutsideFunction: true,
+      allowAwaitOutsideFunction: true,
+    });
+    const pending: any[] = [ast];
+    while (pending.length > 0) {
+      const node = pending.pop();
+      if (node?.type === 'ImportExpression') return true;
+      if (node && typeof node === 'object') {
+        for (const value of Object.values(node)) {
+          if (value && typeof value === 'object') pending.push(value);
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 function errorMessage(error: unknown): string {
@@ -124,9 +155,10 @@ function parseWorkerResult(
 function gradeWorkerResult(
   workerResult: WorkerResultData,
   testCases: TestCase[],
+  allowUngraded = false,
 ): CodeExecutionResultData {
   const testResults: TestResult[] = [];
-  let allPassed = testCases.length > 0;
+  let allPassed = testCases.length > 0 || allowUngraded;
 
   for (let i = 0; i < workerResult.testOutputs.length; i++) {
     const testOutput = workerResult.testOutputs[i];
@@ -160,7 +192,7 @@ function gradeWorkerResult(
   }
 
   const firstFailed = testResults.find((testResult) => testResult.error);
-  const noTestCases = !workerResult.error && testCases.length === 0;
+  const noTestCases = !workerResult.error && testCases.length === 0 && !allowUngraded;
   const missingFunction = workerResult.error?.startsWith('Fungsi "') === true;
 
   return {
@@ -260,7 +292,7 @@ function runSandboxed(payload, factory) {
       undefined, undefined, undefined, undefined
     ]);
 
-    if (typeof targetFn !== 'function') {
+    if (typeof targetFn !== 'function' && !payload.allowUngraded) {
       return {
         executionToken: payload.executionToken,
         output: logs,
@@ -306,7 +338,7 @@ const BROWSER_WORKER_SCRIPT = `
   var factoryCtor = Function;
   var postSandboxResult = workerGlobal.postMessage.bind(workerGlobal);
   var blockedGlobals = [
-    'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport',
+    'Function', 'eval', 'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport',
     'RTCPeerConnection', 'Worker', 'SharedWorker', 'BroadcastChannel',
     'importScripts', 'caches', 'indexedDB', 'localStorage', 'sessionStorage',
     'window', 'document', 'parent', 'top', 'opener', 'frames', 'process',
@@ -319,8 +351,30 @@ const BROWSER_WORKER_SCRIPT = `
       });
     } catch (_) {}
   }
+  var constructorPrototypes = [
+    factoryCtor.prototype,
+    Object.getPrototypeOf(async function() {}),
+    Object.getPrototypeOf(function* () {}),
+    Object.getPrototypeOf(async function* () {})
+  ];
+  for (var c = 0; c < constructorPrototypes.length; c++) {
+    try {
+      Object.defineProperty(constructorPrototypes[c], 'constructor', {
+        value: undefined, writable: false, configurable: false
+      });
+    } catch (_) {}
+  }
   try {
-    Object.defineProperty(workerGlobal.navigator, 'sendBeacon', {
+    Object.defineProperty(WorkerGlobalScope.prototype, 'fetch', {
+      value: undefined, writable: false, configurable: false
+    });
+    Object.defineProperty(WorkerGlobalScope.prototype, 'importScripts', {
+      value: undefined, writable: false, configurable: false
+    });
+  } catch (_) {}
+  try {
+    var navigatorPrototype = Object.getPrototypeOf(workerGlobal.navigator);
+    Object.defineProperty(navigatorPrototype, 'sendBeacon', {
       value: undefined, writable: false, configurable: false
     });
   } catch (_) {}
@@ -330,7 +384,9 @@ const BROWSER_WORKER_SCRIPT = `
       '"use strict";\\n' +
       'return (function(console, window, document, localStorage, sessionStorage, XMLHttpRequest, fetch, self, globalThis, parent, top, opener, frames, importScripts, WebSocket, EventSource) {\\n' +
       e.data.userCode + '\\n' +
-      '  return typeof ' + e.data.functionName + ' !== "undefined" ? ' + e.data.functionName + ' : null;\\n' +
+      '  return ' + (e.data.allowUngraded
+        ? '(typeof ' + e.data.functionName + ' !== "undefined" ? ' + e.data.functionName + ' : function() {})'
+        : '(typeof ' + e.data.functionName + ' !== "undefined" ? ' + e.data.functionName + ' : null)') + ';\\n' +
       '});';
     var factory = factoryCtor(wrappedCode)();
     postSandboxResult(runSandboxed(e.data, factory));
@@ -349,14 +405,16 @@ try {
     '(function(console, window, document, localStorage, sessionStorage, XMLHttpRequest, fetch, self, globalThis, parent, top, opener, frames, importScripts, WebSocket, EventSource) {\\n' +
     '  "use strict";\\n' +
     workerData.userCode + '\\n' +
-    '  return typeof ' + workerData.functionName + ' !== "undefined" ? ' + workerData.functionName + ' : null;\\n' +
+    '  return ' + (workerData.allowUngraded
+      ? '(typeof ' + workerData.functionName + ' !== "undefined" ? ' + workerData.functionName + ' : function() {})'
+      : '(typeof ' + workerData.functionName + ' !== "undefined" ? ' + workerData.functionName + ' : null)') + ';\\n' +
     '})';
   var source = ${JSON.stringify(WORKER_RUNNER_CORE)} + '\\n' +
     'var payload = ' + JSON.stringify(workerData) + ';\\n' +
     'var factory = ' + wrappedCode + ';\\n' +
     'runSandboxed(payload, factory);';
   var result = new vm.Script(source, { filename: 'kantorku-sandbox.js' })
-    .runInContext(context, { timeout: 2900 });
+    .runInContext(context, { timeout: Math.max(100, workerData.timeoutMs - 100) });
   parentPort.postMessage(result);
 } catch (e) {
   parentPort.postMessage({
@@ -376,9 +434,11 @@ export function extractFunctionName(code: string): string | undefined {
 export async function runCodeWithTests(
   userCode: string,
   testCases: TestCase[],
-  functionNameToTest?: string
+  functionNameToTest?: string,
+  options: CodeExecutionOptions = {},
 ): Promise<CodeExecutionResult> {
   const targetFunctionName = functionNameToTest ? functionNameToTest.trim() : 'solution';
+  const timeoutMs = Math.min(5000, Math.max(1000, Number(options.timeoutMs) || EXECUTION_TIMEOUT_MS));
 
   // 1. Strict function name validation to prevent code injection
   if (!VALID_IDENTIFIER_REGEX.test(targetFunctionName)) {
@@ -392,12 +452,25 @@ export async function runCodeWithTests(
     };
   }
 
+  if (containsDynamicImport(userCode)) {
+    return {
+      success: false,
+      output: [],
+      testResults: [],
+      error: 'Dynamic import tidak diizinkan di sandbox.',
+      friendlyError: 'Dynamic import tidak diizinkan karena dapat mengakses jaringan. Gunakan data yang tersedia di dalam kodemu.',
+      executionTimeMs: 0,
+    };
+  }
+
   const startTime = performance.now();
   const payload = {
     userCode,
     testCases,
     functionName: targetFunctionName,
     executionToken: createExecutionToken(),
+    allowUngraded: options.allowUngraded === true,
+    timeoutMs,
   };
 
   // Determine environment: Browser Web Worker vs Node.js worker_threads
@@ -436,18 +509,18 @@ export async function runCodeWithTests(
             success: false,
             output: [],
             testResults: [],
-            error: 'Execution timeout (exceeded 3s)',
+            error: `Execution timeout (exceeded ${timeoutMs}ms)`,
             friendlyError: TIMEOUT_FRIENDLY_ERROR,
-            executionTimeMs: EXECUTION_TIMEOUT_MS,
+            executionTimeMs: timeoutMs,
           });
-        }, EXECUTION_TIMEOUT_MS);
+        }, timeoutMs);
 
         worker.onmessage = (event) => {
           const res = parseWorkerResult(event.data, payload.executionToken, testCases.length);
           if (!res) return;
           cleanup();
           resolve({
-            ...gradeWorkerResult(res, testCases),
+            ...gradeWorkerResult(res, testCases, options.allowUngraded),
             executionTimeMs: Math.round(performance.now() - startTime),
           });
         };
@@ -510,18 +583,18 @@ export async function runCodeWithTests(
           success: false,
           output: [],
           testResults: [],
-          error: 'Execution timeout (exceeded 3s)',
+          error: `Execution timeout (exceeded ${timeoutMs}ms)`,
           friendlyError: TIMEOUT_FRIENDLY_ERROR,
-          executionTimeMs: EXECUTION_TIMEOUT_MS,
+          executionTimeMs: timeoutMs,
         });
-      }, EXECUTION_TIMEOUT_MS);
+      }, timeoutMs);
 
       worker.on('message', (message: unknown) => {
         const res = parseWorkerResult(message, payload.executionToken, testCases.length);
         if (!res) return;
         cleanup();
         resolve({
-          ...gradeWorkerResult(res, testCases),
+          ...gradeWorkerResult(res, testCases, options.allowUngraded),
           executionTimeMs: Math.round(performance.now() - startTime),
         });
       });

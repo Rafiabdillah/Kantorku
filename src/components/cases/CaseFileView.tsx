@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { ModalDialog } from '../common/ModalDialog';
+import { TaskBrief } from '../common/TaskBrief';
 import {
   CaseEvaluation,
   RUBRIC_DIMENSIONS,
@@ -409,10 +410,11 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
             css={cssData}
             onHtmlChange={(html) => updateDraft({ html })}
             onCssChange={(css) => updateDraft({ css })}
+            readOnly={isEvaluating}
           />
         );
       case 'coding':
-        return <CodeScriptEditor code={codeData} onChange={(code) => updateDraft({ code })} testCases={caseItem.testCases?.filter((t) => !t.hidden)} />;
+        return <CodeScriptEditor code={codeData} onChange={(code) => updateDraft({ code })} testCases={caseItem.testCases?.filter((t) => !t.hidden)} readOnly={isEvaluating} />;
       case 'word':
         return <WordDocumentEditor content={wordData} onChange={(word) => updateDraft({ word })} readOnly={isEvaluating} />;
       default:
@@ -525,6 +527,14 @@ const CaseWorkspace: React.FC<{ caseItem: CaseFile; initialWork: CaseWorkState }
           )}
         </div>
       </div>
+
+      <TaskBrief
+        briefKey={caseItem.id}
+        text={taskNarration}
+        title="Brief Kasus Nyata"
+        character={taskCharacter}
+        className="mb-3"
+      />
 
       {/* Main Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0 overflow-hidden">

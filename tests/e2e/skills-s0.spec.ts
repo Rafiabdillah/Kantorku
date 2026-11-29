@@ -245,13 +245,14 @@ test.describe('KantorKu F7: Skills S0 E2E Acceptance Suite', () => {
     await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
     await expect(page.getByText('Tulis kueri dulu')).toBeVisible();
 
-    await sqlEditor.fill("SELECT sale_date, product, amount FROM sales WHERE sale_date >= '2026-01-01' AND sale_date < '2026-02-01' ORDER BY sale_date ASC");
-    await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
-    await expect(page.getByText(/Benar\. Hasil kueri sama dengan kunci/)).toBeVisible();
-
     await sqlEditor.fill('PRAGMA query_only = OFF');
     await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
     await expect(page.getByText(/hanya menerima satu kueri SELECT atau WITH/i)).toBeVisible();
+
+    await sqlEditor.fill("SELECT sale_date, product, amount FROM sales WHERE sale_date >= '2026-01-01' AND sale_date < '2026-02-01' ORDER BY sale_date ASC");
+    await page.getByRole('button', { name: 'Jalankan dan Bandingkan' }).click();
+    await expect(page.getByText(/Benar\. Hasil kueri sama dengan kunci/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Jalankan dan Bandingkan' })).toBeDisabled();
   });
 
   test('Advanced quiz blank submission fails', async ({ page }) => {

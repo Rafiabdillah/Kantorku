@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useGameStore, type MissionResultContext, type RewardNotice } from '../../store/useGameStore';
-import { TIERS } from '../../types';
+import { TIERS, type DialogueChoice } from '../../types';
 import { LEVELS } from '../../content/levels';
 import { CharacterAvatar } from '../character/CharacterAvatar';
 import { SpreadsheetEditor } from '../editor/SpreadsheetEditor';
@@ -39,6 +39,7 @@ import { QuickSettingsModal } from '../../features/settings/QuickSettingsModal';
 import { getLessonsForLevel } from '../../content/lessons';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { ModalDialog } from '../common/ModalDialog';
+import { TaskBrief } from '../common/TaskBrief';
 import { isBlankWorkSubmission, BLANK_SUBMISSION_MESSAGE } from '../../engine/submissionGuard';
 import {
   MeasuredRubric,
@@ -97,8 +98,11 @@ export const MissionPlayView: React.FC = () => {
   const [showQuickSettings, setShowQuickSettings] = useState<boolean>(false);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const [dialogueResponse, setDialogueResponse] = useState<string | null>(null);
+  const [isEvaluating, setIsEvaluating] = useState(false);
   const [objectiveStates, setObjectiveStates] = useState<Record<string, { status: 'untested' | 'passed' | 'failed'; reason?: string }>>({});
   const validationRunRef = useRef(0);
+  const validatingRef = useRef(false);
+  const rewardedChoiceRef = useRef<string | null>(null);
 
   const [validationOutput, setValidationOutput] = useState<{
     passed: boolean;
@@ -121,6 +125,10 @@ export const MissionPlayView: React.FC = () => {
     && speechSnapshot.characterId === taskCharacter.id;
 
   React.useEffect(() => {
+    validationRunRef.current += 1;
+    validatingRef.current = false;
+    setIsEvaluating(false);
+    rewardedChoiceRef.current = null;
     setObjectiveStates({});
     setValidationOutput(null);
     setSelectedChoiceId(null);
@@ -129,8 +137,14 @@ export const MissionPlayView: React.FC = () => {
     stopSpeech();
   }, [activeLevelId, stopSpeech]);
 
-  React.useEffect(() => () => {
+  React.useEffect(() => {
     validationRunRef.current += 1;
+    validatingRef.current = false;
+    setIsEvaluating(false);
+    return () => {
+      validationRunRef.current += 1;
+      validatingRef.current = false;
+    };
   }, [activeLevelId, activeCode, activeProfileId]);
 
   React.useEffect(() => {
@@ -151,17 +165,21 @@ export const MissionPlayView: React.FC = () => {
     };
   }, [editorExpanded]);
 
-  const handleSelectChoice = (choice: any) => {
+  const handleSelectChoice = (choice: DialogueChoice) => {
+    if (selectedChoiceId || isEvaluating) return;
     sound.playClick();
     setSelectedChoiceId(choice.id);
     setDialogueResponse(choice.response);
     if (choice.repGain) {
+      rewardedChoiceRef.current = choice.id;
       updateReputation(level.character, choice.repGain);
     }
   };
 
   const handleValidate = async () => {
-    if (!isKnownMission) return;
+    if (!isKnownMission || validatingRef.current) return;
+    validatingRef.current = true;
+    setIsEvaluating(true);
     sound.playClick();
     const validationRun = ++validationRunRef.current;
     const resultContext: MissionResultContext = {
@@ -714,7 +732,13 @@ export const MissionPlayView: React.FC = () => {
         };
       });
     } else if (level.module === 'coding') {
-      const execResult = await runCodeWithTests(activeCode, level.testCases || [], extractFunctionName(activeCode));
+      let execResult;
+      try {
+        execResult = await runCodeWithTests(activeCode, level.testCases || [], extractFunctionName(activeCode));
+      } finally {
+        validatingRef.current = false;
+        if (validationRunRef.current === validationRun) setIsEvaluating(false);
+      }
       const current = useGameStore.getState();
       if (
         validationRunRef.current !== validationRun
@@ -761,6 +785,8 @@ export const MissionPlayView: React.FC = () => {
       });
     }
 
+    validatingRef.current = false;
+    setIsEvaluating(false);
     setObjectiveStates(newObjectiveStates);
 
     // Misi Excel/Code tidak diukur per dimensi, jadi "Benar" dihitung dari tujuan yang lolos
@@ -885,6 +911,13 @@ export const MissionPlayView: React.FC = () => {
         </div>
       </div>
 
+      <TaskBrief
+        briefKey={level.id}
+        text={taskNarration}
+        character={taskCharacter}
+        className="mb-3"
+      />
+
       {/* Mobile Tab Switcher */}
       <div className="flex md:hidden items-center gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200/60 mb-2">
         <button
@@ -1000,7 +1033,9 @@ export const MissionPlayView: React.FC = () => {
                     key={c.id}
                     type="button"
                     onClick={() => handleSelectChoice(c)}
-                    className="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-[11px] text-slate-700 font-medium transition cursor-pointer min-h-[44px]"
+                    disabled={Boolean(selectedChoiceId) || isEvaluating}
+                    aria-pressed={selectedChoiceId === c.id}
+                    className="w-full text-left p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-[11px] text-slate-700 font-medium transition cursor-pointer min-h-[44px] disabled:cursor-default disabled:opacity-60"
                   >
                     {c.text}
                   </button>
@@ -1087,7 +1122,7 @@ export const MissionPlayView: React.FC = () => {
           <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
             <ErrorBoundary fallbackTitle="Editor Mengalami Kendala" fallbackMessage="Terjadi kendala teknis saat memuat editor. Anda dapat mencoba memuat ulang editor atau kembali ke kantor.">
               {level.module === 'excel' && (
-                <SpreadsheetEditor grid={activeSheet} onCellChange={(addr, data) => setCell(addr, data)} />
+                <SpreadsheetEditor grid={activeSheet} onCellChange={(addr, data) => setCell(addr, data)} readOnly={isEvaluating} />
               )}
               {level.module === 'web' && (
                 <WebPreviewEditor
@@ -1095,6 +1130,7 @@ export const MissionPlayView: React.FC = () => {
                   css={activeCss}
                   onHtmlChange={(h) => setHtml(h)}
                   onCssChange={(c) => setCss(c)}
+                  readOnly={isEvaluating}
                 />
               )}
               {level.module === 'coding' && (
@@ -1102,10 +1138,11 @@ export const MissionPlayView: React.FC = () => {
                   code={activeCode}
                   onChange={(c) => setCode(c)}
                   testCases={level.testCases}
+                  readOnly={isEvaluating}
                 />
               )}
               {level.module === 'word' && (
-                <WordDocumentEditor content={activeWord} onChange={(w) => setWord(w)} />
+                <WordDocumentEditor content={activeWord} onChange={(w) => setWord(w)} readOnly={isEvaluating} />
               )}
             </ErrorBoundary>
           </div>
@@ -1209,10 +1246,12 @@ export const MissionPlayView: React.FC = () => {
             <button
               type="button"
               onClick={handleValidate}
-              className="w-full py-3.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer min-h-[48px]"
+              disabled={isEvaluating}
+              aria-busy={isEvaluating}
+              className="w-full py-3.5 bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer min-h-[48px] disabled:cursor-wait disabled:opacity-70"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>Kirim & Periksa Jawaban</span>
+              <span>{isEvaluating ? 'Memeriksa Jawaban...' : 'Kirim & Periksa Jawaban'}</span>
             </button>
           </div>
         </div>

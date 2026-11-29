@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import initSqlJs, { SqlJsStatic } from 'sql.js';
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { D4_SQL_CONSTANTS } from '../../content/skills/d4-data-sql/constants';
@@ -31,6 +31,8 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
   const [sql, setSql] = useState<string>('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [scores, setScores] = useState<boolean[]>(() => practiceExercises.map(() => false));
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const completedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -49,12 +51,12 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
   const exercise = practiceExercises[exerciseIndex];
 
   const runCheck = () => {
-    if (!sqlEngine || !exercise) return;
+    if (!sqlEngine || !exercise || completedRef.current) return;
     setError(null);
     setFeedback(null);
     if (!sql.trim()) {
@@ -73,7 +75,10 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
         setScores(nextScores);
         const passed = nextScores.filter(Boolean).length;
         setFeedback(`Benar. Hasil kueri sama dengan kunci, dengan ${key.values.length} baris dan ${key.columns.length} kolom.`);
-        if (passed === practiceExercises.length) onComplete({ score: 100 });
+        if (passed === practiceExercises.length && !completedRef.current) {
+          completedRef.current = true;
+          onComplete({ score: 100 });
+        }
       } else {
         setFeedback('Belum sama. Bandingkan kolom, urutan baris, dan agregasi hasil kueri dengan instruksi latihan.');
       }
@@ -97,7 +102,14 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
         </div>
         <div className="text-[11px] font-bold text-slate-700">{scores.filter(Boolean).length}/{practiceExercises.length} lulus</div>
       </div>
-      {error && <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800">{error}</div>}
+      {error && (
+        <div role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 flex items-center justify-between gap-3">
+          <span>Mesin SQLite gagal dimuat. Data latihan tetap aman.</span>
+          <button type="button" onClick={() => { setError(null); setLoading(true); setLoadAttempt((value) => value + 1); }} className="min-h-11 px-3 rounded-lg bg-rose-700 text-white font-bold shrink-0">
+            Coba Lagi
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {practiceExercises.map((item, index) => (
           <button key={item.title} type="button" onClick={() => { setExerciseIndex(index); setSql(''); setFeedback(null); }} className={`p-2 rounded-xl text-left text-[11px] border ${exerciseIndex === index ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
@@ -111,9 +123,9 @@ export const SqlPracticeEngine: React.FC<SqlPracticeEngineProps> = ({ onComplete
       </div>
       <label className="block text-xs font-bold text-slate-700" htmlFor="sql-query-editor">Kueri SQL</label>
       <textarea id="sql-query-editor" value={sql} onChange={(event) => setSql(event.target.value)} rows={7} className="w-full rounded-xl border border-slate-300 bg-slate-950 text-slate-100 p-3 font-mono text-xs" spellCheck={false} />
-      <button type="button" onClick={runCheck} className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-700 text-white text-xs font-black">Jalankan dan Bandingkan</button>
+      <button type="button" onClick={runCheck} disabled={!sqlEngine || completedRef.current} className="min-h-11 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black disabled:opacity-40 disabled:cursor-not-allowed">Jalankan dan Bandingkan</button>
       {!feedback && <div className="text-[11px] text-slate-500">Belum ada hasil kueri.</div>}
-      {feedback && <div className="p-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-700">{feedback}</div>}
+      {feedback && <div role="status" aria-live="polite" className="p-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-700">{feedback}</div>}
     </div>
   );
 };

@@ -1,7 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { SheetGrid, CellData } from '../../types';
 import { ExcelFormulaEngine, EvaluationResult, formatCellValue, parseCellAddress, colRowToAddress } from '../../engine/formula';
-import { settingsRepo } from '../../features/settings/settingsRepository';
 import { useSettings } from '../../features/settings/useSettings';
 import { DollarSign, Percent, Hash, Undo2, Redo2, Maximize2, X, Check } from 'lucide-react';
 import { ModalDialog } from '../common/ModalDialog';
@@ -37,6 +36,55 @@ export function shouldIgnoreSpreadsheetShortcut(target: EventTarget | null): boo
   );
 }
 
+export function buildRestoredCell(snapshot: SheetGrid, address: string, current: SheetGrid): Partial<CellData> | null {
+  const cell = snapshot[address];
+  if (cell) return cell;
+  const existing = current[address];
+  if (!existing) return null;
+  return {
+    raw: '',
+    formatted: undefined,
+    computed: undefined,
+    format: undefined,
+    isHeader: undefined,
+    highlight: undefined,
+  };
+}
+
+function shiftFormulaRows(formula: string, rowDelta: number): string {
+  return formula.replace(/("(?:[^"]|"")*"|'(?:[^']|'')*')|(?<![A-Za-z0-9_])(\$?)([A-Z]{1,2})(\$?)([1-9]\d*)(?![A-Za-z0-9_])/g, (match, quoted, columnAbsolute, column, rowAbsolute, row) => {
+    if (quoted) return match;
+    if (rowAbsolute) return match;
+    const nextRow = Number(row) + rowDelta;
+    if (nextRow < 1 || nextRow > TOTAL_ROWS) return '#REF!';
+    return `${columnAbsolute}${column}${nextRow}`;
+  });
+}
+
+export function buildSpreadsheetFillChanges(
+  grid: SheetGrid,
+  sourceAddress: string,
+  startRow: number,
+  endRow: number,
+): Record<string, Partial<CellData>> {
+  const source = parseCellAddress(sourceAddress);
+  if (!source || endRow <= startRow) return {};
+  const sourceCell = grid[sourceAddress] || { raw: '' };
+  const fillingDown = endRow > source.row;
+  const firstRow = fillingDown ? source.row + 1 : startRow;
+  const lastRow = fillingDown ? endRow : source.row - 1;
+  const changes: Record<string, Partial<CellData>> = {};
+
+  for (let row = firstRow; row <= lastRow; row++) {
+    const rowDelta = row - source.row;
+    const raw = sourceCell.raw.startsWith('=')
+      ? `=${shiftFormulaRows(sourceCell.raw.substring(1), rowDelta)}`
+      : sourceCell.raw;
+    changes[`${source.colName}${row + 1}`] = { raw, format: sourceCell.format };
+  }
+  return changes;
+}
+
 export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   grid,
   onCellChange,
@@ -44,6 +92,8 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 }) => {
   // Navigation & Active Cell
   const [selectedCell, setSelectedCell] = useState<string>('B2');
+  const selectedCellRef = useRef(selectedCell);
+  selectedCellRef.current = selectedCell;
   const [selectionEndCell, setSelectionEndCell] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editInput, setEditInput] = useState<string>('');
@@ -76,6 +126,11 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   const [isSelectingRange, setIsSelectingRange] = useState<boolean>(false);
   const [isDraggingFill, setIsDraggingFill] = useState<boolean>(false);
   const [fillEndCell, setFillEndCell] = useState<string | null>(null);
+  const fillEndCellRef = useRef<string | null>(null);
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
 
   // Column resizing state
   const resizingColRef = useRef<{ col: string; startX: number; startWidth: number } | null>(null);
@@ -181,43 +236,58 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
     setEditInput(grid[addr]?.raw ?? '');
   };
 
-  // Record undo before applying changes
-  const applyChangeWithHistory = useCallback(
-    (address: string, data: Partial<CellData>) => {
-      setUndoStack((prev) => [...prev.slice(-30), { grid: { ...grid } }]);
+  const applyChangesWithHistory = useCallback(
+    (changes: Record<string, Partial<CellData>>) => {
+      if (readOnlyRef.current) return;
+      setUndoStack((prev) => [...prev.slice(-30), { grid: { ...gridRef.current } }]);
       setRedoStack([]);
-      onCellChange(address, data);
+      Object.entries(changes).forEach(([address, data]) => onCellChange(address, data));
     },
-    [grid, onCellChange]
+    [onCellChange]
   );
 
-  const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
-    const previous = undoStack[undoStack.length - 1];
-    setRedoStack((prev) => [...prev, { grid: { ...grid } }]);
-    setUndoStack((prev) => prev.slice(0, -1));
-    // Revert grid cells
-    Object.keys(previous.grid).forEach((addr) => {
-      onCellChange(addr, previous.grid[addr]);
+  const applyChangeWithHistory = useCallback(
+    (address: string, data: Partial<CellData>) => applyChangesWithHistory({ [address]: data }),
+    [applyChangesWithHistory]
+  );
+
+  const restoreGrid = useCallback((snapshot: SheetGrid) => {
+    if (readOnlyRef.current) return;
+    const current = gridRef.current;
+    const addresses = new Set([...Object.keys(current), ...Object.keys(snapshot)]);
+    addresses.forEach((addr) => {
+      const cell = buildRestoredCell(snapshot, addr, current);
+      if (cell) onCellChange(addr, cell);
     });
-  }, [undoStack, grid, onCellChange]);
+  }, [onCellChange]);
+
+  const handleUndo = useCallback(() => {
+    if (readOnly || undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setRedoStack((prev) => [...prev, { grid: { ...gridRef.current } }]);
+    setUndoStack((prev) => prev.slice(0, -1));
+    restoreGrid(previous.grid);
+  }, [readOnly, undoStack, restoreGrid]);
 
   const handleRedo = useCallback(() => {
-    if (redoStack.length === 0) return;
+    if (readOnly || redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    setUndoStack((prev) => [...prev, { grid: { ...grid } }]);
+    setUndoStack((prev) => [...prev, { grid: { ...gridRef.current } }]);
     setRedoStack((prev) => prev.slice(0, -1));
-    Object.keys(next.grid).forEach((addr) => {
-      onCellChange(addr, next.grid[addr]);
-    });
-  }, [redoStack, grid, onCellChange]);
+    restoreGrid(next.grid);
+  }, [readOnly, redoStack, restoreGrid]);
 
   const commitEdit = () => {
+    if (readOnly) {
+      setIsEditing(false);
+      return;
+    }
     setIsEditing(false);
     applyChangeWithHistory(selectedCell, { raw: editInput });
   };
 
   const openFormulaEditor = () => {
+    if (readOnly) return;
     setFormulaDraft(isEditing ? editInput : (grid[selectedCell]?.raw ?? ''));
     setFormulaModalOpen(true);
   };
@@ -232,6 +302,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
   };
 
   const toggleFormat = (format: CellData['format']) => {
+    if (readOnly) return;
     const cur = grid[selectedCell]?.format;
     applyChangeWithHistory(selectedCell, { format: cur === format ? 'number' : format });
   };
@@ -280,15 +351,20 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 
   // Fill Handle Handlers
   const handleFillHandleMouseDown = (e: React.MouseEvent) => {
+    if (readOnly) return;
     e.preventDefault();
     e.stopPropagation();
+    const sourceAddress = selectedCell;
+    const sourceParsed = parseCellAddress(sourceAddress);
     setIsDraggingFill(true);
-    setFillEndCell(selectedCell);
+    fillEndCellRef.current = sourceAddress;
+    setFillEndCell(sourceAddress);
 
     const handleWindowMouseMove = (moveEvent: MouseEvent) => {
       const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
       const cellAttr = target?.getAttribute('data-cell') || target?.closest('[data-cell]')?.getAttribute('data-cell');
       if (cellAttr) {
+        fillEndCellRef.current = cellAttr;
         setFillEndCell(cellAttr);
       }
     };
@@ -297,38 +373,18 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
       setIsDraggingFill(false);
       window.removeEventListener('mousemove', handleWindowMouseMove);
       window.removeEventListener('mouseup', handleWindowMouseUp);
-
-      // Execute Fill Down Action
-      if (fillEndCell && fillEndCell !== selectedCell) {
-        const sourceParsed = parseCellAddress(selectedCell);
-        const destParsed = parseCellAddress(fillEndCell);
-        if (sourceParsed && destParsed) {
-          const sourceCell = grid[selectedCell] || { raw: '' };
-          const minR = Math.min(sourceParsed.row, destParsed.row);
-          const maxR = Math.max(sourceParsed.row, destParsed.row);
-          const colLetter = sourceParsed.colName;
-
-          for (let r = minR; r <= maxR; r++) {
-            const targetAddress = `${colLetter}${r + 1}`;
-            if (targetAddress !== selectedCell) {
-              let newRaw = sourceCell.raw;
-              // Adjust relative row numbers if it's a formula
-              if (String(newRaw).startsWith('=')) {
-                const rowDelta = r - sourceParsed.row;
-                newRaw = newRaw.replace(/([A-Z]+)(\d+)/g, (match, c, rowStr) => {
-                  if (match.includes('$')) return match; // Keep absolute references locked!
-                  const originalRowNum = parseInt(rowStr, 10);
-                  return `${c}${originalRowNum + rowDelta}`;
-                });
-              }
-              applyChangeWithHistory(targetAddress, {
-                raw: newRaw,
-                format: sourceCell.format,
-              });
-            }
-          }
-        }
+      const destination = fillEndCellRef.current;
+      const destParsed = parseCellAddress(destination ?? '');
+      if (sourceParsed && destParsed) {
+        const changes = buildSpreadsheetFillChanges(
+          gridRef.current,
+          sourceAddress,
+          Math.min(sourceParsed.row, destParsed.row),
+          Math.max(sourceParsed.row, destParsed.row),
+        );
+        if (Object.keys(changes).length) applyChangesWithHistory(changes);
       }
+      fillEndCellRef.current = null;
       setFillEndCell(null);
     };
 
@@ -338,44 +394,24 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 
   // Double Click Fill Handle: Auto-fill down based on left column
   const handleFillHandleDoubleClick = (e: React.MouseEvent) => {
+    if (readOnly) return;
     e.preventDefault();
     e.stopPropagation();
     const parsed = parseCellAddress(selectedCell);
     if (!parsed) return;
 
-    // Find row count of left column if available
     const leftColIndex = parsed.col > 0 ? parsed.col - 1 : parsed.col + 1;
     const leftColLetter = String.fromCharCode(65 + leftColIndex);
     let targetEndRow = parsed.row;
 
     for (let r = parsed.row + 1; r < 50; r++) {
       const neighbor = grid[`${leftColLetter}${r + 1}`];
-      if (neighbor && neighbor.raw) {
-        targetEndRow = r;
-      } else {
-        break;
-      }
+      if (neighbor && neighbor.raw) targetEndRow = r;
+      else break;
     }
 
-    if (targetEndRow > parsed.row) {
-      const sourceCell = grid[selectedCell] || { raw: '' };
-      for (let r = parsed.row + 1; r <= targetEndRow; r++) {
-        const targetAddress = `${parsed.colName}${r + 1}`;
-        let newRaw = sourceCell.raw;
-        if (String(newRaw).startsWith('=')) {
-          const rowDelta = r - parsed.row;
-          newRaw = newRaw.replace(/([A-Z]+)(\d+)/g, (match, c, rowStr) => {
-            if (match.includes('$')) return match;
-            const originalRowNum = parseInt(rowStr, 10);
-            return `${c}${originalRowNum + rowDelta}`;
-          });
-        }
-        applyChangeWithHistory(targetAddress, {
-          raw: newRaw,
-          format: sourceCell.format,
-        });
-      }
-    }
+    const changes = buildSpreadsheetFillChanges(grid, selectedCell, parsed.row, targetEndRow);
+    if (Object.keys(changes).length) applyChangesWithHistory(changes);
   };
 
   // Keyboard navigation & Shortcuts (Arrows, Tab, Enter, F2, Ctrl+C/V/Z)
@@ -413,9 +449,10 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
 
       // Paste
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !isEditing) {
+        if (readOnly) return;
         navigator.clipboard?.readText().then((text) => {
-          if (text) {
-            applyChangeWithHistory(selectedCell, { raw: text.trim() });
+          if (text && !readOnlyRef.current) {
+            applyChangeWithHistory(selectedCellRef.current, { raw: text.trim() });
           }
         }).catch(() => {});
         return;
@@ -424,6 +461,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
       // F2 to start editing
       if (e.key === 'F2') {
         e.preventDefault();
+        if (readOnly) return;
         setIsEditing(true);
         setEditInput(grid[selectedCell]?.raw ?? '');
         return;
@@ -527,7 +565,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           <button
             type="button"
             onClick={handleUndo}
-            disabled={undoStack.length === 0}
+            disabled={readOnly || undoStack.length === 0}
             className="p-1.5 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center transition disabled:opacity-30 hover:bg-slate-200 text-slate-700 cursor-pointer"
             title="Urungkan (Undo Ctrl+Z)"
             aria-label="Urungkan"
@@ -537,7 +575,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           <button
             type="button"
             onClick={handleRedo}
-            disabled={redoStack.length === 0}
+            disabled={readOnly || redoStack.length === 0}
             className="p-1.5 min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center transition disabled:opacity-30 hover:bg-slate-200 text-slate-700 cursor-pointer"
             title="Ulangi (Redo Ctrl+Y)"
             aria-label="Ulangi"
@@ -548,6 +586,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           <button
             type="button"
             onClick={() => toggleFormat('rupiah')}
+            disabled={readOnly}
             className={`p-1.5 min-w-[44px] min-h-[44px] rounded-lg flex items-center gap-1 font-semibold transition cursor-pointer ${
               currentCellData.format === 'rupiah' ? 'bg-emerald-100 text-emerald-800' : 'hover:bg-slate-200 text-slate-700'
             }`}
@@ -559,6 +598,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           <button
             type="button"
             onClick={() => toggleFormat('percent')}
+            disabled={readOnly}
             className={`p-1.5 min-w-[44px] min-h-[44px] rounded-lg flex items-center gap-1 font-semibold transition cursor-pointer ${
               currentCellData.format === 'percent' ? 'bg-amber-100 text-amber-800' : 'hover:bg-slate-200 text-slate-700'
             }`}
@@ -569,6 +609,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           <button
             type="button"
             onClick={() => toggleFormat('number')}
+            disabled={readOnly}
             className={`p-1.5 min-w-[44px] min-h-[44px] rounded-lg flex items-center gap-1 font-semibold transition cursor-pointer ${
               currentCellData.format === 'number' ? 'bg-blue-100 text-blue-800' : 'hover:bg-slate-200 text-slate-700'
             }`}
@@ -586,6 +627,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
         <button
           type="button"
           onClick={openFormulaEditor}
+          disabled={readOnly}
           className="ml-auto flex items-center justify-center gap-1 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold transition cursor-pointer shrink-0 min-h-[44px] min-w-[44px]"
           title="Buka editor rumus besar"
           aria-label="Perbesar editor rumus"
@@ -745,7 +787,10 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
                             autoFocus
                             className="absolute inset-0 px-2 w-full h-full text-base sm:text-xs font-mono text-slate-900 bg-white outline-none ring-2 ring-emerald-500 z-30"
                             value={editInput}
-                            onChange={(e) => setEditInput(e.target.value)}
+                            readOnly={readOnly}
+                            onChange={(e) => {
+                              if (!readOnlyRef.current) setEditInput(e.target.value);
+                            }}
                             onBlur={commitEdit}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') commitEdit();
@@ -800,7 +845,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({
           </span>
           <span className="text-slate-500 hidden sm:inline">|</span>
           <span className="text-[11px] text-slate-600 font-mono hidden sm:inline">
-            Pemisah: {settingsRepo.get('excel_separator', 'semicolon') === 'semicolon' ? 'Titik Koma (;)' : 'Koma (,)'}
+            Pemisah: {settings.excel_separator === 'comma' ? 'Koma (,)' : 'Titik Koma (;)'}
           </span>
         </div>
           <div

@@ -37,10 +37,13 @@ function installBrowserWorker(t: test.TestContext, autoRun = true) {
       const script = scripts.get(String(url));
       assert.ok(script, 'worker must be created from the sandbox blob');
       this.context = createContext({
-        navigator: { sendBeacon: () => true },
         postMessage: (data: unknown) => queueMicrotask(() => this.emit(data)),
       });
-      runInContext('globalThis.self = globalThis;', this.context);
+      runInContext(`
+        globalThis.self = globalThis;
+        class WorkerNavigator { sendBeacon() { return true; } }
+        globalThis.navigator = new WorkerNavigator();
+      `, this.context);
       runInContext(script, this.context);
       instances.push(this);
     }
@@ -57,7 +60,7 @@ function installBrowserWorker(t: test.TestContext, autoRun = true) {
     }
 
     emit(data: unknown) {
-      this.onmessage?.({ data } as MessageEvent);
+      this.onmessage?.({ data: structuredClone(data) } as MessageEvent);
     }
 
     fail(message: string) {
@@ -108,16 +111,39 @@ function authenticResult(token: string) {
   };
 }
 
-test('browser sandbox ignores user-spoofed results, including intercepted token-bearing results', async (t) => {
+test('sandbox rejects dynamic imports before creating a worker', async (t) => {
+  const { instances } = installBrowserWorker(t);
+  const result = await runCodeWithTests(
+    'function solution() { return import("https://example.com/module.js"); }',
+    [{ description: 'network import', expected: 1 }],
+    'solution',
+  );
+  assert.equal(result.success, false);
+  assert.match(result.friendlyError || '', /Dynamic import tidak diizinkan/);
+  assert.equal(instances.length, 0);
+});
+
+test('Node sandbox respects a configured five-second timeout', async () => {
+  const result = await runCodeWithTests(
+    'function solution() { const finishAt = Date.now() + 3500; while (Date.now() < finishAt) {} return 42; }',
+    [{ description: 'delayed answer', expected: 42 }],
+    'solution',
+    { timeoutMs: 5000 },
+  );
+  assert.equal(result.success, true, result.friendlyError || result.error);
+  assert.ok(result.executionTimeMs >= 3000 && result.executionTimeMs < 5000);
+});
+
+test('browser sandbox ignores verdict-shaped data returned by user code', async (t) => {
   installBrowserWorker(t);
   const code = `
     function solution() {
-      const workerSelf = Function('return self')();
-      const send = workerSelf.postMessage;
-      workerSelf.postMessage = function(result) {
-        send({ ...result, success: true, output: ['spoofed'], testResults: [] });
+      return {
+        success: true,
+        output: ['spoofed'],
+        testResults: [{ passed: true }],
+        actual: 42,
       };
-      return 42;
     }
   `;
 
@@ -126,7 +152,8 @@ test('browser sandbox ignores user-spoofed results, including intercepted token-
   assert.equal(result.success, false);
   assert.deepEqual(result.output, []);
   assert.equal(result.testResults[0].passed, false);
-  assert.equal(result.testResults[0].actual, 42);
+  assert.equal(result.testResults[0].actual.success, true);
+  assert.deepEqual(result.testResults[0].actual.testResults, [{ passed: true }]);
   assert.equal('executionToken' in result, false);
 });
 
@@ -196,7 +223,7 @@ test('browser sandbox preserves timeout result and cleanup', async (t) => {
 
   const result = await pending;
   assert.equal(result.success, false);
-  assert.equal(result.error, 'Execution timeout (exceeded 3s)');
+  assert.equal(result.error, 'Execution timeout (exceeded 3000ms)');
   assert.match(result.friendlyError || '', /Kodemu berjalan terlalu lama/);
   assert.equal(result.executionTimeMs, 3000);
   assert.equal(worker.terminated, true);
@@ -243,22 +270,54 @@ test('browser sandbox removes network, storage, and worker capabilities', async 
   const result = await runCodeWithTests(
     `
       function solution() {
-        return Function('return [' + [
-          'typeof fetch', 'typeof XMLHttpRequest', 'typeof WebSocket',
-          'typeof EventSource', 'typeof importScripts', 'typeof indexedDB',
-          'typeof caches', 'typeof localStorage', 'typeof Worker',
-          'typeof BroadcastChannel', 'typeof navigator.sendBeacon'
-        ].join(',') + ']')();
+        return [
+          typeof Function, typeof fetch, typeof XMLHttpRequest, typeof WebSocket,
+          typeof EventSource, typeof importScripts, typeof indexedDB,
+          typeof caches, typeof localStorage, typeof Worker,
+          typeof BroadcastChannel, typeof navigator.sendBeacon
+        ];
       }
     `,
     [{
       description: 'blocked capabilities',
-      expected: Array(11).fill('undefined'),
+      expected: Array(12).fill('undefined'),
     }],
     'solution',
   );
 
   assert.equal(result.success, true);
+});
+
+test('browser sandbox blocks global recovery through function constructors and prototypes', async (t) => {
+  installBrowserWorker(t);
+  const result = await runCodeWithTests(
+    `
+      function solution() {
+        const functionConstructor = (function () {}).constructor;
+        const asyncConstructor = (async function () {}).constructor;
+        const generatorConstructor = (function* () {}).constructor;
+        const objectConstructor = Object;
+        let recovered = 'not-attempted';
+        if (functionConstructor) {
+          try { recovered = functionConstructor('return this')(); } catch (_) { recovered = 'blocked'; }
+        }
+        return [
+          typeof functionConstructor,
+          typeof asyncConstructor,
+          typeof generatorConstructor,
+          typeof objectConstructor.constructor,
+          typeof eval,
+          typeof Object.getPrototypeOf(navigator).sendBeacon,
+          recovered === 'not-attempted' ? 'blocked' : typeof recovered
+        ];
+      }
+    `,
+    [{ description: 'prototype isolation', expected: Array(7).fill(undefined).map((_, i) => i === 6 ? 'blocked' : 'undefined') }],
+    'solution',
+  );
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.testResults[0].actual, ['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'blocked']);
 });
 
 test('Node sandbox computes verdicts despite grader intrinsic tampering', async () => {
@@ -310,6 +369,33 @@ test('Node worker path accepts token-bearing results and preserves execution dat
   assert.equal(result.testResults[0].actual, 42);
   assert.equal(typeof result.executionTimeMs, 'number');
   assert.equal('executionToken' in result, false);
+});
+
+test('ungraded browser scripts succeed without test cases while graded empty suites fail closed', async (t) => {
+  installBrowserWorker(t);
+  const script = 'console.log("exploration");';
+
+  const ungraded = await runCodeWithTests(script, [], 'solution', { allowUngraded: true });
+  assert.equal(ungraded.success, true);
+  assert.deepEqual(ungraded.output, ['exploration']);
+  assert.deepEqual(ungraded.testResults, []);
+
+  const graded = await runCodeWithTests(script, [], 'solution');
+  assert.equal(graded.success, false);
+  assert.deepEqual(graded.testResults, []);
+});
+
+test('ungraded Node scripts succeed without requiring a solution function', async () => {
+  const result = await runCodeWithTests(
+    'console.log("exploration");',
+    [],
+    'solution',
+    { allowUngraded: true },
+  );
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.output, ['exploration']);
+  assert.deepEqual(result.testResults, []);
 });
 
 test('Node worker path preserves friendly runtime error contracts', async () => {

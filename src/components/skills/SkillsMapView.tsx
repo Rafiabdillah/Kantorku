@@ -729,7 +729,11 @@ export const SkillsMapView: React.FC = () => {
                       scenario={{
                         ...activePracticeLevel.simulationScenario,
                         title: activePracticeLevel.title,
-                        scenarioContext: activePracticeLevel.title,
+                        scenarioContext: 'scenarioContext' in activePracticeLevel.simulationScenario
+                          ? activePracticeLevel.simulationScenario.scenarioContext
+                          : 'scenarioBrief' in activePracticeLevel
+                            ? activePracticeLevel.scenarioBrief
+                            : activePracticeLevel.subtitle,
                       } as any}
                       onComplete={(res) => handlePracticeLevelComplete(activePracticeLevel, res.scores.total)}
                     />

@@ -59,6 +59,13 @@ export const StepInteractiveExampleSchema = z.object({
   walkthrough: z.array(WalkthroughStepSchema),
 });
 
+export const LessonPracticeTestCaseSchema = z.object({
+  description: z.string(),
+  input: z.array(z.any()).optional(),
+  expected: z.any(),
+});
+export type LessonPracticeTestCase = z.infer<typeof LessonPracticeTestCaseSchema>;
+
 export const StepTryYourselfSchema = z.object({
   type: z.literal('coba-sendiri'),
   title: z.string(),
@@ -66,8 +73,11 @@ export const StepTryYourselfSchema = z.object({
   editorType: z.enum(['excel', 'word', 'coding', 'web']),
   initialData: z.record(z.string(), z.any()),
   validationHint: z.string(),
+  targetCell: z.string().regex(/^[A-Z]{1,2}[1-9]\d*$/).optional(),
   expectedFormula: z.string().optional(),
   expectedOutput: z.any().optional(),
+  expectedFunctionName: z.string().regex(/^[A-Za-z_$][\w$]*$/).optional(),
+  codeTestCases: z.array(LessonPracticeTestCaseSchema).optional(),
 });
 
 export const StepQuizSchema = z.object({

@@ -10,7 +10,7 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { sound } from '../../services/sound';
 import { useSettings } from '../../features/settings/useSettings';
 
-const PREVIEW_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+const PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 
 export function buildWebPreviewDocument(html: string, css: string): string {
   return `<!DOCTYPE html>
@@ -36,6 +36,7 @@ interface WebPreviewEditorProps {
   onHtmlChange: (html: string) => void;
   onCssChange: (css: string) => void;
   onValidate?: () => void;
+  readOnly?: boolean;
 }
 
 export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
@@ -44,6 +45,7 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
   onHtmlChange,
   onCssChange,
   onValidate,
+  readOnly = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'html' | 'css'>('html');
   const [viewport, setViewport] = useState<'mobile' | 'tablet' | 'desktop'>(() =>
@@ -58,7 +60,9 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const tabSizeCompartment = useRef(new Compartment()).current;
+  const editableCompartment = useRef(new Compartment()).current;
   const latestSourceRef = useRef({ html, css });
+  const lastEmittedSourceRef = useRef({ html, css });
   const onHtmlChangeRef = useRef(onHtmlChange);
   const onCssChangeRef = useRef(onCssChange);
   const previewTimerRef = useRef<number | null>(null);
@@ -84,9 +88,11 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
         const content = update.state.doc.toString();
         if (activeTab === 'html') {
           latestSourceRef.current = { ...latestSourceRef.current, html: content };
+          lastEmittedSourceRef.current = { ...lastEmittedSourceRef.current, html: content };
           onHtmlChangeRef.current(content);
         } else {
           latestSourceRef.current = { ...latestSourceRef.current, css: content };
+          lastEmittedSourceRef.current = { ...lastEmittedSourceRef.current, css: content };
           onCssChangeRef.current(content);
         }
       }
@@ -103,6 +109,7 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': `Editor kode ${activeTab.toUpperCase()}` }),
         tabSizeCompartment.of(EditorState.tabSize.of(tabSize)),
+        editableCompartment.of(EditorView.editable.of(!readOnly)),
         keymap.of([indentWithTab, ...defaultKeymap]),
         updateListener,
         EditorView.theme({
@@ -140,17 +147,26 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
     };
   }, [activeTab]);
 
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
+    });
+  }, [readOnly, editableCompartment]);
+
   // Keep editor content in sync when external prop changes
   useEffect(() => {
     const view = viewRef.current;
-    if (view && !view.hasFocus) {
-      const targetDoc = activeTab === 'html' ? html : css;
-      const currentDoc = view.state.doc.toString();
-      if (currentDoc !== targetDoc) {
-        view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: targetDoc },
-        });
-      }
+    const targetDoc = activeTab === 'html' ? html : css;
+    const emittedDoc = activeTab === 'html' ? lastEmittedSourceRef.current.html : lastEmittedSourceRef.current.css;
+    if (targetDoc === emittedDoc) return;
+    latestSourceRef.current = { ...latestSourceRef.current, [activeTab]: targetDoc };
+    lastEmittedSourceRef.current = { ...lastEmittedSourceRef.current, [activeTab]: targetDoc };
+    if (!view) return;
+    const currentDoc = view.state.doc.toString();
+    if (currentDoc !== targetDoc) {
+      view.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: targetDoc },
+      });
     }
   }, [html, css, activeTab]);
 
@@ -303,11 +319,14 @@ export const WebPreviewEditor: React.FC<WebPreviewEditorProps> = ({
             {/* Sandbox IFrame Preview (without allow-same-origin for maximum security) */}
             <iframe
               key={previewKey}
-              sandbox="allow-scripts"
+              sandbox=""
               srcDoc={previewSource}
               title="Web Sandbox Preview"
               className="w-full flex-1 border-0 bg-white"
             />
+            <p className="px-3 py-2 text-[11px] leading-relaxed text-slate-400 bg-slate-900 border-t border-slate-800">
+              Pratinjau statis: JavaScript, aset remote, dan navigasi sengaja diblokir demi keamanan.
+            </p>
           </div>
         </div>
       </div>

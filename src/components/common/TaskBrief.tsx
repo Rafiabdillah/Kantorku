@@ -1,0 +1,138 @@
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { RotateCcw, SkipForward } from 'lucide-react';
+import type { Character } from '../../types';
+import { useSettings } from '../../features/settings/useSettings';
+import { CharacterAvatar } from '../character/CharacterAvatar';
+
+interface TaskBriefProps {
+  briefKey: string;
+  text: string;
+  title?: string;
+  character?: Pick<Character, 'id' | 'name'>;
+  className?: string;
+}
+
+const TYPE_SPEED_MS: Record<string, number> = {
+  slow: 48,
+  normal: 30,
+  fast: 16,
+  instant: 0,
+};
+
+function useReducedMotion() {
+  const [reduced, setReduced] = useState(() => (
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ));
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduced(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  return reduced;
+}
+
+export const TaskBrief: React.FC<TaskBriefProps> = ({
+  briefKey,
+  text,
+  title = 'Brief Tugas',
+  character,
+  className = '',
+}) => {
+  const { settings } = useSettings();
+  const reducedMotion = useReducedMotion();
+  const speed = TYPE_SPEED_MS[String(settings.story_text_speed ?? 'fast')] ?? 16;
+  const characters = useMemo(() => Array.from(text.trim()), [text]);
+  const [visibleCount, setVisibleCount] = useState(() => speed === 0 || reducedMotion ? characters.length : 0);
+  const [run, setRun] = useState(0);
+  const typingTimerRef = useRef<number | null>(null);
+  const textId = useId();
+  const complete = visibleCount >= characters.length;
+  const animated = speed > 0 && !reducedMotion && !complete;
+
+  useEffect(() => {
+    if (typingTimerRef.current !== null) {
+      window.clearInterval(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (speed === 0 || reducedMotion) {
+      setVisibleCount(characters.length);
+      return;
+    }
+
+    setVisibleCount(0);
+    let count = 0;
+    typingTimerRef.current = window.setInterval(() => {
+      count += 1;
+      setVisibleCount(Math.min(count, characters.length));
+      if (count >= characters.length && typingTimerRef.current !== null) {
+        window.clearInterval(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+    }, speed);
+    return () => {
+      if (typingTimerRef.current !== null) {
+        window.clearInterval(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+    };
+  }, [briefKey, text, speed, reducedMotion, characters.length, run]);
+
+  const handleToggleTyping = () => {
+    if (complete) {
+      setRun((value) => value + 1);
+      return;
+    }
+    if (typingTimerRef.current !== null) {
+      window.clearInterval(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    setVisibleCount(characters.length);
+  };
+
+  return (
+    <section
+      className={`overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50 shadow-sm dark:border-emerald-800 dark:bg-emerald-950/40 ${className}`}
+      aria-labelledby={`${textId}-title`}
+      data-testid="task-brief"
+      data-brief-key={briefKey}
+      data-typing={animated}
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-emerald-200/70 px-4 py-3 dark:border-emerald-800/70">
+        <div className="flex min-w-0 items-center gap-3">
+          {character && <CharacterAvatar id={character.id} size="sm" />}
+          <div className="min-w-0">
+            <h2 id={`${textId}-title`} className="text-sm font-black text-emerald-950 dark:text-emerald-100">
+              {title}
+            </h2>
+            {character && (
+              <p className="truncate text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                {character.name} • Maju Sejahtera
+              </p>
+            )}
+          </div>
+        </div>
+        {speed > 0 && !reducedMotion && characters.length > 0 && (
+          <button
+            type="button"
+            onClick={handleToggleTyping}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 dark:text-emerald-200 dark:hover:bg-emerald-900"
+            aria-label={complete ? `Ulangi animasi ${title}` : `Tampilkan seluruh ${title}`}
+          >
+            {complete ? <RotateCcw className="h-3.5 w-3.5" /> : <SkipForward className="h-3.5 w-3.5" />}
+            {complete ? 'Ulangi ketik' : 'Tampilkan semua'}
+          </button>
+        )}
+      </div>
+      <div className="relative min-h-24 px-4 py-3">
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-emerald-950 dark:text-emerald-50" aria-hidden="true">
+          {characters.slice(0, visibleCount).join('')}
+          {animated && <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-emerald-600 align-text-bottom dark:bg-emerald-300" />}
+        </p>
+        <p id={textId} className="sr-only">{text.trim()}</p>
+      </div>
+    </section>
+  );
+};

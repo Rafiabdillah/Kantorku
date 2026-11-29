@@ -55,6 +55,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return harga * 0.11;',
         expectedOutput: 'return harga * 0.11',
+        expectedFunctionName: 'hitungPPN',
+        codeTestCases: [
+          { description: 'Pajak 11 persen dari 100 ribu', input: [100000], expected: 11000 },
+          { description: 'Pajak 11 persen dari 200 ribu', input: [200000], expected: 22000 },
+        ],
       },
       {
         type: 'kuis',
@@ -134,6 +139,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return `Pesanan ${id} berhasil diproses`;',
         expectedOutput: 'return `Pesanan ${id} berhasil diproses`;',
+        expectedFunctionName: 'konfirmasiPesanan',
+        codeTestCases: [
+          { description: 'Konfirmasi nomor transaksi', input: ['TRX-1'], expected: 'Pesanan TRX-1 berhasil diproses' },
+          { description: 'Konfirmasi nomor pesanan', input: ['ORD-9'], expected: 'Pesanan ORD-9 berhasil diproses' },
+        ],
       },
       {
         type: 'kuis',
@@ -212,7 +222,13 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
           code: 'function cekSaldo(saldo, biaya) {\n  // tulis if-else di sini\n}',
         },
         validationHint: 'if (saldo >= biaya) return "CUKUP"; else return "KURANG";',
-        expectedOutput: 'if (saldo >= biaya)',
+        expectedOutput: 'saldo >= biaya',
+        expectedFunctionName: 'cekSaldo',
+        codeTestCases: [
+          { description: 'Saldo melebihi biaya', input: [100000, 50000], expected: 'CUKUP' },
+          { description: 'Saldo sama dengan biaya', input: [50000, 50000], expected: 'CUKUP' },
+          { description: 'Saldo kurang dari biaya', input: [40000, 50000], expected: 'KURANG' },
+        ],
       },
       {
         type: 'kuis',
@@ -292,6 +308,14 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'else if (skor >= 60) return "CUKUP";',
         expectedOutput: 'else if (skor >= 60)',
+        expectedFunctionName: 'nilaiGrade',
+        codeTestCases: [
+          { description: 'Skor tinggi', input: [90], expected: 'BAIK' },
+          { description: 'Batas skor baik', input: [85], expected: 'BAIK' },
+          { description: 'Skor cukup', input: [70], expected: 'CUKUP' },
+          { description: 'Batas skor cukup', input: [60], expected: 'CUKUP' },
+          { description: 'Skor rendah', input: [50], expected: 'KURANG' },
+        ],
       },
       {
         type: 'kuis',
@@ -376,6 +400,12 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return isWeekend || isHariLibur;',
         expectedOutput: 'return isWeekend || isHariLibur;',
+        expectedFunctionName: 'bolehLibur',
+        codeTestCases: [
+          { description: 'Akhir pekan', input: [true, false], expected: true },
+          { description: 'Hari libur', input: [false, true], expected: true },
+          { description: 'Hari kerja biasa', input: [false, false], expected: false },
+        ],
       },
       {
         type: 'kuis',
@@ -455,6 +485,12 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'hasil *= i;',
         expectedOutput: 'hasil *= i;',
+        expectedFunctionName: 'faktorial',
+        codeTestCases: [
+          { description: 'Faktorial lima', input: [5], expected: 120 },
+          { description: 'Faktorial nol', input: [0], expected: 1 },
+          { description: 'Faktorial tiga', input: [3], expected: 6 },
+        ],
       },
       {
         type: 'kuis',
@@ -534,6 +570,12 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return daftar.includes(item);',
         expectedOutput: 'return daftar.includes(item);',
+        expectedFunctionName: 'cekStok',
+        codeTestCases: [
+          { description: 'Barang tersedia', input: [['Pulpen', 'Buku'], 'Buku'], expected: true },
+          { description: 'Barang tidak tersedia', input: [['Pulpen'], 'Buku'], expected: false },
+          { description: 'Daftar kosong', input: [[], 'Pulpen'], expected: false },
+        ],
       },
       {
         type: 'kuis',
@@ -613,6 +655,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return arr.map(x => x * 2);',
         expectedOutput: 'return arr.map(x => x * 2);',
+        expectedFunctionName: 'gandakan',
+        codeTestCases: [
+          { description: 'Gandakan setiap angka', input: [[1, 2, 3]], expected: [2, 4, 6] },
+          { description: 'Daftar kosong tetap kosong', input: [[]], expected: [] },
+        ],
       },
       {
         type: 'kuis',
@@ -697,6 +744,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return angkaArr.filter(n => n % 2 === 0);',
         expectedOutput: 'return angkaArr.filter(n => n % 2 === 0);',
+        expectedFunctionName: 'ambilGenap',
+        codeTestCases: [
+          { description: 'Ambil angka genap', input: [[1, 2, 3, 4]], expected: [2, 4] },
+          { description: 'Tidak ada angka genap', input: [[1, 3, 5]], expected: [] },
+        ],
       },
       {
         type: 'kuis',
@@ -777,6 +829,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return arr.reduce((a, b) => a + b, 0);',
         expectedOutput: 'return arr.reduce((a, b) => a + b, 0);',
+        expectedFunctionName: 'hitungTotal',
+        codeTestCases: [
+          { description: 'Jumlah seluruh angka', input: [[1, 2, 3]], expected: 6 },
+          { description: 'Jumlah daftar kosong', input: [[]], expected: 0 },
+        ],
       },
       {
         type: 'kuis',
@@ -862,6 +919,11 @@ export const CODING_LESSONS_PATCH: Lesson[] = [
         },
         validationHint: 'return { subtotal, ppn, total };',
         expectedOutput: 'return { subtotal, ppn, total };',
+        expectedFunctionName: 'formatStruk',
+        codeTestCases: [
+          { description: 'Struk dengan subtotal dan PPN', input: [100000, 11000, 111000], expected: { subtotal: 100000, ppn: 11000, total: 111000 } },
+          { description: 'Struk tanpa PPN', input: [50000, 0, 50000], expected: { subtotal: 50000, ppn: 0, total: 50000 } },
+        ],
       },
       {
         type: 'kuis',

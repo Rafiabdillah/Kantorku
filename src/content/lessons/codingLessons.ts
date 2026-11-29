@@ -61,6 +61,11 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Tulis return jual - modal; di dalam kurung kurawal fungsi.',
         expectedOutput: 'return',
+        expectedFunctionName: 'hitungLaba',
+        codeTestCases: [
+          { description: 'Laba dari harga jual dan modal', input: [15000, 10000], expected: 5000 },
+          { description: 'Laba pada transaksi kedua', input: [20000, 5000], expected: 15000 },
+        ],
       },
       {
         type: 'kuis',
@@ -160,6 +165,11 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Tulis return Math.round(nominal * 0.11);',
         expectedOutput: 'Math.round',
+        expectedFunctionName: 'hitungPPN',
+        codeTestCases: [
+          { description: 'PPN nominal 100 ribu', input: [100000], expected: 11000 },
+          { description: 'PPN nominal 250 ribu', input: [250000], expected: 27500 },
+        ],
       },
       {
         type: 'kuis',
@@ -253,6 +263,11 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Tulis return a + b; di dalam fungsi.',
         expectedOutput: 'return a + b',
+        expectedFunctionName: 'jumlahkan',
+        codeTestCases: [
+          { description: 'Jumlah dua angka positif', input: [2, 3], expected: 5 },
+          { description: 'Jumlah dengan angka negatif', input: [-4, 10], expected: 6 },
+        ],
       },
       {
         type: 'kuis',
@@ -349,6 +364,12 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Tulis return angka > 0;.',
         expectedOutput: 'return angka > 0',
+        expectedFunctionName: 'adalahPositif',
+        codeTestCases: [
+          { description: 'Angka positif', input: [5], expected: true },
+          { description: 'Nol bukan angka positif', input: [0], expected: false },
+          { description: 'Angka negatif', input: [-2], expected: false },
+        ],
       },
       {
         type: 'kuis',
@@ -444,7 +465,12 @@ export const CODING_LESSONS: Lesson[] = [
           code: 'function sapa(nama) {\n  return `Halo, ${nama}!`;\n}',
         },
         validationHint: 'Gunakan tanda backtick `Halo, ${nama}!`.',
-        expectedOutput: 'Halo,',
+        expectedOutput: 'return `Halo,',
+        expectedFunctionName: 'sapa',
+        codeTestCases: [
+          { description: 'Salam untuk Budi', input: ['Budi'], expected: 'Halo, Budi!' },
+          { description: 'Salam untuk Sari', input: ['Sari'], expected: 'Halo, Sari!' },
+        ],
       },
       {
         type: 'kuis',
@@ -536,6 +562,12 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Gunakan n % 5 === 0.',
         expectedOutput: 'n % 5 === 0',
+        expectedFunctionName: 'cekKelipatanLima',
+        codeTestCases: [
+          { description: 'Sepuluh adalah kelipatan lima', input: [10], expected: true },
+          { description: 'Dua belas bukan kelipatan lima', input: [12], expected: false },
+          { description: 'Nol adalah kelipatan lima', input: [0], expected: true },
+        ],
       },
       {
         type: 'kuis',
@@ -627,6 +659,11 @@ export const CODING_LESSONS: Lesson[] = [
         },
         validationHint: 'Tulis return gajiPokok + tunjangan;.',
         expectedOutput: 'gajiPokok + tunjangan',
+        expectedFunctionName: 'hitungGajiBersih',
+        codeTestCases: [
+          { description: 'Gaji pokok dan tunjangan', input: [5000000, 500000], expected: 5500000 },
+          { description: 'Gaji tanpa tunjangan', input: [4000000, 0], expected: 4000000 },
+        ],
       },
       {
         type: 'kuis',

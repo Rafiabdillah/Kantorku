@@ -5,10 +5,11 @@
  * Multi-turn situational negotiation, complaint handling & sentence assembly.
  */
 
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { CharacterId, CharacterExpression } from '../../types';
 import { CHARACTERS } from '../../data/characters';
 import { CharacterAvatar } from '../character/CharacterAvatar';
+import { TaskBrief } from '../common/TaskBrief';
 import { useCharacterSpeech } from '../character/CharacterSpeechControls';
 import { sound } from '../../services/sound';
 import { useGameStore } from '../../store/useGameStore';
@@ -115,6 +116,10 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   const [latestTradeoff, setLatestTradeoff] = useState<string | null>(null);
   const [totalReputationDelta, setTotalReputationDelta] = useState<number>(0);
   const [lastReputationChange, setLastReputationChange] = useState<{ character: string; amount: number } | null>(null);
+  const pendingReputationRef = useRef(0);
+  const committedReputationRef = useRef<{ characterId: CharacterId; amount: number } | null>(null);
+  const answeredNodeRef = useRef<string | null>(null);
+  const completedRef = useRef(false);
 
   const scenarioKey = scenario.id ?? scenario.title ?? scenario.startNodeId;
   const currentNode = scenario.nodes[currentNodeId] ?? scenario.nodes[scenario.startNodeId];
@@ -171,6 +176,8 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   };
 
   const handleSelectChoice = (choice: NonNullable<SimulationNode['choices']>[number]) => {
+    if (completedRef.current || answeredNodeRef.current === currentNode.id) return;
+    answeredNodeRef.current = currentNode.id;
     sound.playClick();
     const newHistory = [
       ...history,
@@ -181,8 +188,8 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
     setLatestTradeoff(choice.tradeoffExplanation);
 
     if (choice.reputationImpact) {
-      updateReputation(scenario.targetCharacter.id, choice.reputationImpact);
-      setTotalReputationDelta((prev) => prev + (choice.reputationImpact || 0));
+      pendingReputationRef.current += choice.reputationImpact;
+      setTotalReputationDelta(pendingReputationRef.current);
       setLastReputationChange({
         character: scenario.targetCharacter.name,
         amount: choice.reputationImpact,
@@ -213,25 +220,28 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   };
 
   const handleAddBlock = (block: SentenceBlock) => {
+    if (completedRef.current || answeredNodeRef.current === currentNode.id) return;
     sound.playClick();
     setSelectedBlocks((prev) => [...prev, block]);
     setAssemblyFeedback(null);
   };
 
   const handleRemoveBlock = (index: number) => {
+    if (completedRef.current || answeredNodeRef.current === currentNode.id) return;
     sound.playClick();
     setSelectedBlocks((prev) => prev.filter((_, i) => i !== index));
     setAssemblyFeedback(null);
   };
 
   const handleVerifyAssembly = () => {
-    if (!currentNode.sentenceBlocks) return;
+    if (!currentNode.sentenceBlocks || completedRef.current || answeredNodeRef.current === currentNode.id) return;
     const currentOrder = selectedBlocks.map((b) => b.id);
     const isValid = currentNode.sentenceBlocks.validOrderIds.some(
       (valid) => valid.length === currentOrder.length && valid.every((id, idx) => id === currentOrder[idx])
     );
 
     if (isValid) {
+      answeredNodeRef.current = currentNode.id;
       sound.playSuccess();
       const compiledText = selectedBlocks.map((b) => b.text).join(' ');
       const newHistory = [
@@ -251,7 +261,14 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   };
 
   const finishSimulation = (finalAccum: SimulationRubricScore[]) => {
+    if (completedRef.current) return;
+    completedRef.current = true;
     setCompleted(true);
+    const committed = pendingReputationRef.current;
+    if (committed !== 0) {
+      committedReputationRef.current = { characterId: scenario.targetCharacter.id, amount: committed };
+      updateReputation(scenario.targetCharacter.id, committed);
+    }
     const sum = finalAccum.reduce(
       (acc, s) => ({
         empathy: acc.empathy + s.empathy,
@@ -280,6 +297,14 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
   };
 
   const resetSimulation = useCallback(() => {
+    const committed = committedReputationRef.current;
+    if (committed !== null) {
+      updateReputation(committed.characterId, -committed.amount);
+    }
+    committedReputationRef.current = null;
+    pendingReputationRef.current = 0;
+    answeredNodeRef.current = null;
+    completedRef.current = false;
     setCurrentNodeId(scenario.startNodeId);
     setHistory([]);
     setSelectedBlocks([]);
@@ -289,7 +314,7 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
     setTotalReputationDelta(0);
     setLastReputationChange(null);
     setAccumulatedScores([{ empathy: 70, clarity: 70, professionalFirmness: 70, ethicalSolution: 70, total: 70 }]);
-  }, [scenario.startNodeId]);
+  }, [scenario.startNodeId, scenario.targetCharacter.id, updateReputation]);
 
   useEffect(() => {
     resetSimulation();
@@ -309,6 +334,13 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({ scenario, on
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col">
+      <TaskBrief
+        briefKey={scenarioKey}
+        text={scenario.scenarioContext || scenario.debrief.keyTakeaway}
+        title="Brief Simulasi"
+        character={{ id: scenario.targetCharacter.id, name: scenario.targetCharacter.name }}
+        className="m-4 mb-0"
+      />
       {/* Scenario Header */}
       <div className="bg-gradient-to-r from-slate-900 to-indigo-950 text-white p-5">
         <div className="flex items-center gap-2 mb-1">
